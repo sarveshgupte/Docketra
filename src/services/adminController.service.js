@@ -2,6 +2,7 @@ const { logAuthEvent } = require('./audit.service');
 const log = require('../utils/log');
 
 const DEFAULT_FIRM_SETTINGS = {
+  practiceType: 'PCS',
   slaDefaultDays: 3,
   slaWorkingDays: [1, 2, 3, 4, 5],
   slaHolidayDates: [],
@@ -82,6 +83,9 @@ const resetUserToInvitedState = (user, { tokenHash, tokenExpiry, inviteSentAt })
 };
 
 const normalizeFirmSettings = (raw = {}) => ({
+  practiceType: typeof raw.practiceType === 'string' && raw.practiceType.trim()
+    ? raw.practiceType.trim()
+    : DEFAULT_FIRM_SETTINGS.practiceType,
   slaDefaultDays: Number(raw.slaDefaultDays) > 0 ? Number(raw.slaDefaultDays) : DEFAULT_FIRM_SETTINGS.slaDefaultDays,
   slaWorkingDays: normalizeWorkingDays(raw.slaWorkingDays),
   slaHolidayDates: normalizeIsoDateList(raw.slaHolidayDates),

@@ -16,4 +16,4 @@ Disallow: /onboarding
 Disallow: /upload
 Disallow: /forms
 
-Sitemap: https://docketra.in/sitemap.xml
+Sitemap: https://docketshq.com/sitemap.xml

@@ -25,11 +25,9 @@ const MotionElement = ({
   const easing = Array.isArray(transition.ease)
     ? `cubic-bezier(${transition.ease.join(',')})`
     : EASING_MAP[transition.ease] || 'ease';
+  const shouldReduceMotion = useReducedMotion();
   const duration = transition.duration ?? 0.25;
   const delay = transition.delay ?? 0;
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 
   useEffect(() => {
@@ -83,8 +81,8 @@ const MotionElement = ({
       {...props}
       style={{
         ...style,
-        ...(prefersReducedMotion ? { opacity: 1, transform: 'none' } : resolved),
-        transition: prefersReducedMotion
+        ...(shouldReduceMotion ? { opacity: 1, transform: 'none' } : resolved),
+        transition: shouldReduceMotion
           ? 'none'
           : `opacity ${duration}s ${easing} ${delay}s, transform ${duration}s ${easing} ${delay}s`,
       }}
@@ -109,13 +107,12 @@ export const motion = new Proxy(
 );
 
 export const useReducedMotion = () => {
-  const [prefersReduced, setPrefersReduced] = useState(
-    () => typeof window !== 'undefined' && Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  );
+  const [prefersReduced, setPrefersReduced] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return undefined;
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReduced(Boolean(mediaQuery.matches));
     const listener = (e) => setPrefersReduced(Boolean(e.matches));
     if (mediaQuery.addEventListener) {
       mediaQuery.addEventListener('change', listener);
@@ -128,34 +125,62 @@ export const useReducedMotion = () => {
   return prefersReduced;
 };
 
+/**
+ * Minimal AnimatePresence shim supporting null/boolean/empty children and
+ * multiple keyed elements without throwing React.Children.only errors.
+ */
 export const AnimatePresence = ({ children, mode = 'sync' }) => {
-  const current = React.Children.only(children);
-  const [rendered, setRendered] = useState(current);
+  const validChildren = React.Children.toArray(children).filter(React.isValidElement);
+  const current = validChildren.length === 1 ? validChildren[0] : null;
+  const currentKey = current ? (current.key ?? '__single__') : null;
+  const prevRef = useRef({ element: current, key: currentKey });
   const [exiting, setExiting] = useState(null);
   const timeoutRef = useRef(null);
 
+  useEffect(() => () => clearTimeout(timeoutRef.current), []);
+
   useEffect(() => {
-    if (!rendered || rendered.key === current.key) {
-      setRendered(current);
+    if (validChildren.length > 1) {
+      prevRef.current = { element: null, key: null };
+      setExiting(null);
       return;
     }
 
-    setExiting(rendered);
-    clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => {
+    const previous = prevRef.current;
+    if (previous.element && previous.key !== currentKey) {
+      clearTimeout(timeoutRef.current);
+      setExiting(previous.element);
+      timeoutRef.current = setTimeout(() => {
+        setExiting(null);
+      }, 260);
+    } else if (currentKey && previous.key === currentKey) {
       setExiting(null);
-      setRendered(current);
-    }, 260);
+    }
 
-    return () => clearTimeout(timeoutRef.current);
-  }, [current, rendered]);
+    prevRef.current = { element: current, key: currentKey };
+  }, [current, currentKey, validChildren.length]);
 
   const exitingNode = useMemo(() => {
-    if (!exiting) return null;
+    if (!exiting || !React.isValidElement(exiting)) return null;
     return cloneElement(exiting, { __motionState: 'exit' });
   }, [exiting]);
 
-  const enteringNode = useMemo(() => cloneElement(current, { __motionState: 'animate' }), [current]);
+  if (validChildren.length > 1) {
+    return (
+      <>
+        {validChildren.map((child, index) =>
+          cloneElement(child, {
+            key: child.key ?? `motion-child-${index}`,
+            __motionState: 'animate',
+          })
+        )}
+      </>
+    );
+  }
+
+  const enteringNode = current
+    ? cloneElement(current, { __motionState: 'animate' })
+    : null;
 
   if (mode === 'wait' && exitingNode) {
     return exitingNode;

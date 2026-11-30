@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
-const DEFAULT_ORIGIN = 'https://docketra.in';
+const DEFAULT_ORIGIN = 'https://docketshq.com';
 const DEFAULT_TITLE = 'DocketsHQ — The Company Brain for Indian Professional Firms';
 const DEFAULT_DESC = 'Streamline client dockets, MCA deadlines, and team tasks with The Company Brain. Purpose-built for Indian CS, CA, and legal firms. Start your free pilot.';
-const DEFAULT_IMAGE = 'https://docketra.in/og-image.png';
+const DEFAULT_IMAGE = 'https://docketshq.com/og-image.png';
 
 const setMetaTag = (attrName, attrValue, content) => {
   if (typeof document === 'undefined' || !content) return;

@@ -120,7 +120,10 @@ async function testManualSignupFlow() {
       }
       return { deletedCount: 1 };
     },
-    create: async (doc) => {
+    create: async (docs, options) => {
+      assert.ok(Array.isArray(docs), 'SignupSession.create must pass an array of docs when options are supplied (Mongoose 9)');
+      assert.ok(options && options.session, 'SignupSession.create must forward { session }');
+      const [doc] = docs;
       const saved = {
         _id: 'signup-sess-1',
         ...doc,
@@ -129,7 +132,7 @@ async function testManualSignupFlow() {
         },
       };
       signupSessions.set(doc.email, saved);
-      return saved;
+      return [saved];
     },
     findOne: (query) => {
       const record = signupSessions.get(query?.email) || null;
@@ -303,7 +306,7 @@ async function testManualSignupFlow() {
     assert.strictEqual(resVerify.state.body.success, true);
     assert.strictEqual(resVerify.state.body.data.xid, 'X000001');
     assert.ok(resVerify.state.body.data.firmSlug, 'Verify response must include generated firmSlug');
-    assert.strictEqual(resVerify.state.body.data.redirectPath, `/${resVerify.state.body.data.firmSlug}/login`);
+    assert.strictEqual(resVerify.state.body.data.redirectPath, `/app/firm/${resVerify.state.body.data.firmSlug}/setup`);
     assert.strictEqual(createdFirms.length, 1);
     assert.strictEqual(createdFirms[0].isSetupComplete, false);
     assert.strictEqual(createdClients.length, 1);

@@ -6,6 +6,7 @@ import { getPlatformDestinationCommands, getPlatformNavigation, PLATFORM_SHORTCU
 import { CommandPalette } from '../common/CommandPalette';
 import { FeedbackModal } from '../common/FeedbackModal';
 import StorageStatusBadge from './StorageStatusBadge';
+import useStorageStatusSummary from '../../hooks/useStorageStatusSummary';
 import { NotificationBell } from './NotificationBell';
 import { StatusIsland } from '../kokonutui';
 import api from '../../services/api';
@@ -158,6 +159,16 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
   const hasAdminAccess = hasFirmRoleAtLeast(role, 'ADMIN');
   const hasOperationsControlAccess = hasFirmRoleAtLeast(role, 'MANAGER');
   const canViewStorageStatus = hasOperationsControlAccess;
+  const storageStatusSummary = useStorageStatusSummary(canViewStorageStatus ? firmSlug : '');
+  const statusIslandDriveStatus = !canViewStorageStatus
+    ? 'MANAGED'
+    : storageStatusSummary.loading
+      ? 'SYNCING'
+      : storageStatusSummary.needsAttention
+        ? 'ERROR'
+        : storageStatusSummary.isByosActive
+          ? 'SYNCED'
+          : 'MANAGED';
   const hasQcQueueAccess = hasAdminAccess || (Array.isArray(user?.qcWorkbaskets) && user.qcWorkbaskets.length > 0);
   const linkedWorkbasketIds = useMemo(() => getUserLinkedWorkbasketIds(user), [user]);
   const navSections = useMemo(
@@ -184,7 +195,7 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const resolvedTitle = title || currentNavItem?.label || 'Workspace';
-    document.title = `${resolvedTitle} • Docketra`;
+    document.title = `${resolvedTitle} • DocketsHQ`;
   }, [title, currentNavItem]);
 
   const resetCommandCenterState = useCallback(() => {
@@ -678,7 +689,7 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
               <span>Feedback</span>
             </button>
             <NotificationBell />
-            <StatusIsland className="hidden lg:inline-flex" />
+            <StatusIsland className="hidden lg:inline-flex" driveStatus={statusIslandDriveStatus} />
             {canViewStorageStatus ? <div className="platform__action-status"><StorageStatusBadge /></div> : null}
             <div className="platform__account-menu" ref={menuRef}>
               <button

@@ -24,8 +24,8 @@ test('Landing page hero contains prominent links to all practice solutions', () 
     'Hero must link to /solutions/corporate-legal-teams',
   );
   assert.ok(
-    content.includes('to="/compare/docketra-vs-excel-whatsapp"'),
-    'Hero must link to /compare/docketra-vs-excel-whatsapp',
+    content.includes('to="/compare/docketshq-vs-excel-whatsapp"'),
+    'Hero must link to /compare/docketshq-vs-excel-whatsapp',
   );
   assert.ok(
     content.includes('Tailored For Your Practice:'),

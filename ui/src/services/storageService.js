@@ -7,13 +7,14 @@ export async function getStorageConfiguration() {
 }
 
 export async function connectGoogleDrive(returnTo = '') {
+  const connectUrl = new URL(new URL('storage/google/connect', `${API_BASE_URL}/`).toString());
   if (returnTo && typeof returnTo === 'string') {
-    const connectUrl = new URL('storage/google/connect', `${API_BASE_URL}/`);
     connectUrl.searchParams.set('returnTo', returnTo);
-    window.location.assign(connectUrl.toString());
-    return;
   }
-  window.location.assign(new URL('storage/google/connect', `${API_BASE_URL}/`).toString());
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    connectUrl.searchParams.set('returnOrigin', window.location.origin);
+  }
+  window.location.assign(connectUrl.toString());
 }
 
 export async function testStorageConnection() {

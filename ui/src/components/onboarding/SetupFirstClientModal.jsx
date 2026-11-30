@@ -91,7 +91,7 @@ export function SetupFirstClientModal({ isOpen, onClose, firmSlug }) {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-mono uppercase font-semibold">
               <Building2 className="h-3 w-3 text-emerald-700" />
-              Step 6: First Client
+              First Client Setup
             </div>
             <h2 className="text-xl font-bold tracking-tight text-slate-950">
               Add your firm&apos;s first corporate client

@@ -60,7 +60,7 @@ export const PublicRoutes = () => (
       <Route path="/" element={<MarketingHomePage />} />
       <Route path="/compare" element={<Navigate to="/compare/docketshq-vs-excel-whatsapp" replace />} />
       <Route path="/compare/docketshq-vs-excel-whatsapp" element={<MarketingCompareExcelWhatsAppPage />} />
-      <Route path="/compare/docketra-vs-excel-whatsapp" element={<MarketingCompareExcelWhatsAppPage />} />
+      <Route path="/compare/docketra-vs-excel-whatsapp" element={<Navigate to="/compare/docketshq-vs-excel-whatsapp" replace />} />
       <Route path="/solutions" element={<Navigate to="/solutions/company-secretaries" replace />} />
       <Route path="/solutions/company-secretaries" element={<MarketingCompanySecretariesPage />} />
       <Route path="/solutions/corporate-legal-teams" element={<MarketingCorporateLegalTeamsPage />} />

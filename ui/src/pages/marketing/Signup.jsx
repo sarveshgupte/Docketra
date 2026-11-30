@@ -53,11 +53,15 @@ const SignupShell = ({ children, mode = 'default' }) => (
   </div>
 );
 
+const getErrorStatus = (error) => (
+  error?.status ?? error?.response?.status ?? error?.originalError?.response?.status
+);
+
 const mapSafeError = (error, fallback) => {
-  const status = error?.response?.status;
+  const status = getErrorStatus(error);
   if (status === 429) return 'Too many attempts. Please wait and try again.';
   if (status === 409) return 'This email or phone may already be registered. Use login or password recovery.';
-  if (status === 400 || status === 401) return 'Please check your details and try again.';
+  if (status === 400 || status === 401) return error?.message || 'Please check your details and try again.';
   return fallback;
 };
 
@@ -65,7 +69,8 @@ export default function Signup() {
   const turnstileSiteKey = String(import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim();
   const isTurnstileConfigured = Boolean(turnstileSiteKey);
   const navigate = useNavigate();
-  const { signup, verifySignup, resendSignupOtp, resendCredentials, isAuthenticated, user } = useAuth();
+  const { signup, verifySignup, resendSignupOtp, resendCredentials, fetchProfile, isAuthenticated, user } = useAuth();
+  const [previewHost, setPreviewHost] = useState('docketshq.com');
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState(1);
   const [apiError, setApiError] = useState('');
@@ -191,19 +196,32 @@ export default function Signup() {
   }, [isTurnstileConfigured, step, turnstileSiteKey]);
 
 
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.host && !window.location.hostname.startsWith('localhost')) {
+      setPreviewHost(window.location.host);
+    }
+  }, []);
+
   const handleGoogleSignup = () => {
     if (loading) return;
+    if (!agreedToPilotTerms) {
+      setErrors((prev) => ({
+        ...prev,
+        agreedToPilotTerms: 'You must agree to the Pilot Evaluation Terms and Privacy Policy before continuing with Google.',
+      }));
+      setApiError('Please review and agree to the Pilot Evaluation Terms and Privacy Policy first.');
+      return;
+    }
+
     const params = new URLSearchParams({
       intent: 'signup',
+      agreedToPilotTerms: 'true',
     });
     if (form.firmName.trim()) {
       params.set('firmName', form.firmName.trim());
     }
     if (form.phone.trim()) {
       params.set('phone', form.phone.trim());
-    }
-    if (agreedToPilotTerms) {
-      params.set('agreedToPilotTerms', 'true');
     }
     params.set('returnTo', window.location.origin);
 
@@ -256,9 +274,9 @@ export default function Signup() {
       setOtp('');
       setOtpInfo(`OTP sent to ${form.email.trim().toLowerCase()}`);
     } catch (error) {
-      const status = error?.response?.status;
+      const status = getErrorStatus(error);
       if (status === 400 || status === 403) {
-        setApiError('We could not verify this signup attempt. Please try again.');
+        setApiError(error?.message || 'We could not verify this signup attempt. Please try again.');
         if (isTurnstileConfigured && turnstileWidgetIdRef.current != null && window.turnstile?.reset) {
           window.turnstile.reset(turnstileWidgetIdRef.current);
         }
@@ -288,17 +306,40 @@ export default function Signup() {
       const responseData = response?.data || {};
       const resolvedFirmSlug = responseData?.firmSlug || '';
       const resolvedRedirectPath = responseData?.redirectPath || '';
+      const setupPath = resolvedFirmSlug
+        ? `/app/firm/${resolvedFirmSlug}/setup`
+        : (resolvedRedirectPath || '/find-workspace');
       const resolvedFirmUrl = responseData?.firmUrl
         || (resolvedRedirectPath ? `${getOrigin()}${resolvedRedirectPath}` : buildFallbackFirmLoginUrl(resolvedFirmSlug));
-      setEmailStatus('');
+
+      if (responseData?.autoSignedIn && typeof fetchProfile === 'function') {
+        try {
+          const profileResult = await fetchProfile({ force: true });
+          if (profileResult?.success && profileResult.data) {
+            navigate(setupPath, {
+              replace: true,
+              state: {
+                justSignedUp: true,
+                xid: responseData?.xid || '',
+                emailWarning: responseData?.emailWarning || null,
+              },
+            });
+            return;
+          }
+        } catch (_profileErr) {
+          // Fallback to success summary screen below if session hydration fails
+        }
+      }
+
+      setEmailStatus(responseData?.emailWarning || '');
       setSignupSuccessData({
         firmSlug: resolvedFirmSlug,
         firmUrl: resolvedFirmUrl,
-        redirectPath: resolvedRedirectPath,
+        redirectPath: setupPath,
         xid: responseData?.xid || '',
       });
     } catch (error) {
-      const status = error?.response?.status;
+      const status = getErrorStatus(error);
       if (status === 400 || status === 401) setApiError('Invalid or expired OTP');
       else setApiError(mapSafeError(error, 'Unable to verify OTP right now.'));
     } finally {
@@ -347,7 +388,7 @@ export default function Signup() {
   const handleLoginRedirect = () => {
     const slug = signupSuccessData?.firmSlug;
     if (slug) {
-      navigate(`/${slug}/login?returnTo=/app/firm/${slug}/setup`, { replace: true });
+      navigate(`/app/firm/${slug}/setup`, { replace: true });
       return;
     }
     const redirectPath = signupSuccessData?.redirectPath;
@@ -648,7 +689,7 @@ export default function Signup() {
               </div>
               <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
                 <p className="text-xs font-bold uppercase text-sky-700">URL preview</p>
-                <p className="mt-2 break-words font-black">{`docketshq.com/${workspaceSlugPreview}`}</p>
+                <p className="mt-2 break-words font-black">{`${previewHost}/${workspaceSlugPreview}`}</p>
                 <p className="mt-3 text-xs leading-5 text-sky-700">Final URL is confirmed after verification.</p>
               </div>
             </div>

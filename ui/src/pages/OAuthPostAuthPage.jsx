@@ -73,8 +73,15 @@ export const OAuthPostAuthPage = () => {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [createdWorkspace, setCreatedWorkspace] = useState(null);
+  const [previewHost, setPreviewHost] = useState('docketshq.com');
 
   const initiatedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.host && !window.location.hostname.startsWith('localhost')) {
+      setPreviewHost(window.location.host);
+    }
+  }, []);
 
   useEffect(() => {
     if (!createdWorkspace?.isSessionActive || !createdWorkspace?.route) return;
@@ -320,7 +327,7 @@ export const OAuthPostAuthPage = () => {
               <div className="rounded-sm border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800">
                 <span className="font-bold uppercase tracking-wider text-slate-600 text-[10px] block">Workspace URL Preview</span>
                 <span className="font-mono font-bold text-slate-950 mt-1 block">
-                  docketshq.com/{getWorkspaceSlugPreview(firmName)}
+                  {previewHost}/{getWorkspaceSlugPreview(firmName)}
                 </span>
               </div>
 

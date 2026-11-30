@@ -1,29 +1,35 @@
 const { sendEmail } = require('../email.service');
+const { resolveAllowedFrontendOrigin } = require('../authGoogle.service');
 
 const sendWelcomeEmail = async ({
   email,
   name,
   xid,
   firmId,
+  firmSlug = null,
   role,
+  req = null,
 }) => {
   const resolvedEmail = String(email || '').trim().toLowerCase();
   const resolvedName = String(name || '').trim() || 'there';
   const resolvedXid = String(xid || '').trim();
+  const resolvedFirmSlug = String(firmSlug || '').trim();
   const resolvedFirmId = String(firmId || '').trim();
+  const routeFirmKey = resolvedFirmSlug || resolvedFirmId;
   const normalizedRole = String(role || '').trim().toUpperCase();
   const isAdminRole = normalizedRole === 'ADMIN' || normalizedRole === 'PRIMARY_ADMIN';
 
-  if (!resolvedEmail || !resolvedXid || !resolvedFirmId) {
+  if (!resolvedEmail || !resolvedXid || !routeFirmKey) {
     throw new Error('Missing required welcome email fields');
   }
 
   const defaultFrontendUrl = process.env.NODE_ENV === 'production' ? 'https://docketshq.com' : 'http://localhost:5173';
-  const frontendUrl = String(process.env.FRONTEND_URL || defaultFrontendUrl).replace(/\/$/, '');
-  const workspaceUrl = `${frontendUrl}/app/firm/${resolvedFirmId}/dashboard`;
+  const requestOrigin = resolveAllowedFrontendOrigin(req?.headers?.origin || req?.headers?.referer);
+  const frontendUrl = String(requestOrigin || process.env.FRONTEND_URL || defaultFrontendUrl).replace(/\/$/, '');
+  const workspaceUrl = `${frontendUrl}/app/firm/${encodeURIComponent(routeFirmKey)}/dashboard`;
   const settingsUrl = isAdminRole
-    ? `${frontendUrl}/app/firm/${resolvedFirmId}/settings/firm`
-    : `${frontendUrl}/app/firm/${resolvedFirmId}/profile`;
+    ? `${frontendUrl}/app/firm/${encodeURIComponent(routeFirmKey)}/settings/firm`
+    : `${frontendUrl}/app/firm/${encodeURIComponent(routeFirmKey)}/profile`;
   const supportEmail = String(process.env.SUPPORT_EMAIL || process.env.MAIL_FROM || 'help@docketshq.com').trim();
   const subject = 'Welcome to DocketsHQ — Your Workspace is Ready';
   const roleLabel = isAdminRole ? 'Admin' : 'User';

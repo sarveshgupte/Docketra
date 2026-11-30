@@ -24,9 +24,55 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
+const resolveRowBadge = ({ status, okValues, warnValues, okLabel, warnLabel, pendingLabel, fallbackLabel }) => {
+  if (okValues.includes(status)) {
+    return { tone: 'ok', label: okLabel };
+  }
+  if (warnValues.includes(status)) {
+    return { tone: 'warn', label: warnLabel };
+  }
+  if (status === 'SYNCING' || status === 'CHECKING') {
+    return { tone: 'pending', label: pendingLabel };
+  }
+  return { tone: 'neutral', label: fallbackLabel };
+};
+
+const renderStatusPill = ({ tone, label }) => {
+  if (tone === 'ok') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+        {label}
+      </span>
+    );
+  }
+  if (tone === 'warn') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+        {label}
+      </span>
+    );
+  }
+  if (tone === 'pending') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+        <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+      {label}
+    </span>
+  );
+};
+
 export const StatusIsland = ({
   mcaStatus = 'ONLINE', // 'ONLINE' | 'DEGRADED' | 'OFFLINE'
-  driveStatus = 'SYNCED', // 'SYNCED' | 'SYNCING' | 'ERROR'
+  driveStatus = 'SYNCED', // 'SYNCED' | 'MANAGED' | 'SYNCING' | 'ERROR'
   securityStatus = 'PROTECTED', // 'PROTECTED' | 'CHECKING'
   className = '',
 }) => {
@@ -44,7 +90,35 @@ export const StatusIsland = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const isAllHealthy = mcaStatus === 'ONLINE' && driveStatus === 'SYNCED';
+  const mcaPill = resolveRowBadge({
+    status: mcaStatus,
+    okValues: ['ONLINE'],
+    warnValues: ['DEGRADED', 'OFFLINE'],
+    okLabel: 'Online',
+    warnLabel: mcaStatus === 'OFFLINE' ? 'Offline' : 'Degraded',
+    pendingLabel: 'Checking',
+    fallbackLabel: 'Online',
+  });
+  const drivePill = resolveRowBadge({
+    status: driveStatus,
+    okValues: ['SYNCED'],
+    warnValues: ['ERROR'],
+    okLabel: 'Connected',
+    warnLabel: 'Needs attention',
+    pendingLabel: 'Checking',
+    fallbackLabel: 'Managed',
+  });
+  const securityPill = resolveRowBadge({
+    status: securityStatus,
+    okValues: ['PROTECTED'],
+    warnValues: ['ERROR'],
+    okLabel: 'Active',
+    warnLabel: 'Needs attention',
+    pendingLabel: 'Checking',
+    fallbackLabel: 'Active',
+  });
+
+  const isAllHealthy = mcaStatus === 'ONLINE' && (driveStatus === 'SYNCED' || driveStatus === 'MANAGED');
 
   return (
     <div ref={containerRef} className={cn('relative inline-block select-none', className)}>
@@ -80,6 +154,7 @@ export const StatusIsland = ({
       <AnimatePresence>
         {isOpen && (
           <motion.div
+            key="status-island-popover"
             initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
@@ -107,10 +182,7 @@ export const StatusIsland = ({
                   <Globe className="h-3.5 w-3.5 text-blue-600 shrink-0" aria-hidden="true" />
                   <span className="font-medium text-slate-800">MCA V3 Portal</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                  Online
-                </span>
+                {renderStatusPill(mcaPill)}
               </div>
 
               {/* BYOS Drive Custody */}
@@ -119,10 +191,7 @@ export const StatusIsland = ({
                   <HardDrive className="h-3.5 w-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
                   <span className="font-medium text-slate-800">Google Drive BYOS</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                  Connected
-                </span>
+                {renderStatusPill(drivePill)}
               </div>
 
               {/* Cloudflare Shield */}
@@ -131,16 +200,13 @@ export const StatusIsland = ({
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                   <span className="font-medium text-slate-800">Cloudflare Zero Trust</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                  Active
-                </span>
+                {renderStatusPill(securityPill)}
               </div>
             </div>
 
             <div className="mt-2.5 pt-2 border-t border-slate-100 text-[10.5px] text-slate-500 leading-normal flex items-center justify-between">
-              <span>Automatic probe check</span>
-              <span className="font-mono text-slate-400">Just now</span>
+              <span>Live workspace check</span>
+              <span className="font-mono text-slate-400">Session</span>
             </div>
           </motion.div>
         )}

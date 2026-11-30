@@ -17,6 +17,12 @@ const { supportsListFiles, supportsHealthCheck } = require('../services/storage/
 const { writeSettingsAudit } = require('../services/productAudit.service');
 const { REASON_CODES, logPilotEvent } = require('../services/pilotDiagnostics.service');
 const { resolveStorageContextFromTenantId } = require('../services/tenantIdentity.service');
+const {
+  resolveAllowedFrontendOrigin,
+  resolveAllowedBackendOrigin,
+  getTargetBackendForOrigin,
+  getBackendOriginFromReq,
+} = require('../services/authGoogle.service');
 const log = require('../utils/log');
 
 const GOOGLE_SCOPES = [
@@ -188,22 +194,43 @@ function getStorageOAuthClient() {
   return googleDriveService.getOAuthClient();
 }
 
-function buildStateToken(tenantId, returnTo = '', ownershipFirmId = null) {
+function buildStateToken(tenantId, returnTo = '', ownershipFirmId = null, routing = {}) {
   const nonce = crypto.randomBytes(16).toString('hex');
   const issuedAt = Math.floor(Date.now() / 1000);
   const expiresAt = issuedAt + STATE_TTL_SECONDS;
   const safeReturnTo = (typeof returnTo === 'string' && returnTo.startsWith('/app/')) ? returnTo.trim() : undefined;
+  const safeReturnOrigin = resolveAllowedFrontendOrigin(routing?.returnOrigin) || undefined;
+  const safeTargetBackend = resolveAllowedBackendOrigin(routing?.targetBackendUrl) || undefined;
   const payload = Buffer.from(JSON.stringify({
     tenantId,
     ...(ownershipFirmId ? { ownershipFirmId } : {}),
     provider: 'google_drive',
     returnTo: safeReturnTo,
+    ...(safeReturnOrigin ? { returnOrigin: safeReturnOrigin } : {}),
+    ...(safeTargetBackend ? { targetBackendUrl: safeTargetBackend } : {}),
     nonce,
     iat: issuedAt,
     exp: expiresAt,
   })).toString('base64url');
   const sig = crypto.createHmac('sha256', process.env.JWT_SECRET).update(payload).digest('hex');
   return `${payload}.${sig}`;
+}
+
+function peekStateRouting(stateParam) {
+  if (!stateParam || typeof stateParam !== 'string') {
+    return { returnOrigin: null, targetBackendUrl: null };
+  }
+  const dotIdx = stateParam.lastIndexOf('.');
+  if (dotIdx === -1) return { returnOrigin: null, targetBackendUrl: null };
+  try {
+    const parsed = JSON.parse(Buffer.from(stateParam.slice(0, dotIdx), 'base64url').toString('utf8'));
+    return {
+      returnOrigin: resolveAllowedFrontendOrigin(parsed?.returnOrigin),
+      targetBackendUrl: resolveAllowedBackendOrigin(parsed?.targetBackendUrl),
+    };
+  } catch {
+    return { returnOrigin: null, targetBackendUrl: null };
+  }
 }
 
 function verifyStateToken(cookieValue, stateParam) {
@@ -244,8 +271,9 @@ function buildStateCookie(value, maxAge) {
   return parts.join('; ');
 }
 
-function buildFrontendStorageRedirect({ firmSlug, returnTo = '', params = {} }) {
-  const base = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+function buildFrontendStorageRedirect({ firmSlug, returnTo = '', returnOrigin = null, params = {} }) {
+  const allowedOrigin = resolveAllowedFrontendOrigin(returnOrigin);
+  const base = (allowedOrigin || process.env.FRONTEND_URL || '').replace(/\/$/, '');
   let path;
   if (typeof returnTo === 'string' && returnTo.startsWith('/app/')) {
     path = returnTo.trim();
@@ -362,8 +390,16 @@ const googleConnect = (req, res) => {
     }
     const oauthClient = getStorageOAuthClient();
     const returnTo = typeof req.query?.returnTo === 'string' ? req.query.returnTo : '';
+    const candidateOrigin = req.query?.returnOrigin || req.headers?.origin || req.headers?.referer || '';
+    const returnOrigin = resolveAllowedFrontendOrigin(candidateOrigin)
+      || resolveAllowedFrontendOrigin(process.env.FRONTEND_URL)
+      || null;
+    const targetBackendUrl = getBackendOriginFromReq(req) || getTargetBackendForOrigin(returnOrigin) || null;
     const ownershipFirmId = req.ownershipFirmId || req.firm?.ownershipFirmId || null;
-    const stateToken = buildStateToken(req.firmId, returnTo, ownershipFirmId);
+    const stateToken = buildStateToken(req.firmId, returnTo, ownershipFirmId, {
+      returnOrigin,
+      targetBackendUrl,
+    });
 
     const authUrl = oauthClient.generateAuthUrl({
       access_type: 'offline',
@@ -382,8 +418,21 @@ const googleConnect = (req, res) => {
 const googleCallback = async (req, res) => {
   const clearStateCookie = () => res.setHeader('Set-Cookie', buildStateCookie('', 0));
   const { code, state, error: oauthError } = req.query || {};
+  const routingHints = peekStateRouting(state);
+  const currentBackendOrigin = getBackendOriginFromReq(req);
+  const targetBackendUrl = routingHints.targetBackendUrl || getTargetBackendForOrigin(routingHints.returnOrigin);
+
+  if (targetBackendUrl && currentBackendOrigin && targetBackendUrl !== currentBackendOrigin) {
+    const redirectTarget = new URL('/api/storage/google/callback', targetBackendUrl);
+    if (code) redirectTarget.searchParams.set('code', String(code));
+    if (oauthError) redirectTarget.searchParams.set('error', String(oauthError));
+    if (state) redirectTarget.searchParams.set('state', String(state));
+    return res.redirect(redirectTarget.toString());
+  }
+
   const cookieValue = req.cookies?.[STATE_COOKIE_NAME] || getCookieValue(req.headers?.cookie, STATE_COOKIE_NAME);
   const stateData = verifyStateToken(cookieValue, state);
+  const returnOrigin = stateData?.returnOrigin || routingHints.returnOrigin || null;
   const hasAdminSession = Boolean(isPrimaryAdminRole(req.user?.role) && req.firmId);
   const hasValidOAuthState = Boolean(stateData && stateData.provider === 'google_drive' && stateData.tenantId);
 
@@ -398,6 +447,7 @@ const googleCallback = async (req, res) => {
     clearStateCookie();
     return res.redirect(buildFrontendStorageRedirect({
       firmSlug,
+      returnOrigin,
       params: { error: 'oauth_failed', reason: 'session_missing', provider: 'google-drive' },
     }));
   }
@@ -416,18 +466,18 @@ const googleCallback = async (req, res) => {
 
     if (!state) {
       clearStateCookie();
-      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason: 'missing_state', provider: 'google-drive' } }));
+      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason: 'missing_state', provider: 'google-drive' } }));
     }
 
     if (!hasValidOAuthState || stateData.tenantId !== activeTenantId) {
       clearStateCookie();
-      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason: 'invalid_state', provider: 'google-drive' } }));
+      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason: 'invalid_state', provider: 'google-drive' } }));
     }
 
     if (!code) {
       clearStateCookie();
       const reason = oauthError ? 'oauth_denied' : 'missing_code';
-      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason, provider: 'google-drive' } }));
+      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason, provider: 'google-drive' } }));
     }
 
     const oauthClient = getStorageOAuthClient();
@@ -435,7 +485,7 @@ const googleCallback = async (req, res) => {
     const tokens = result.tokens || {};
     if (!tokens.refresh_token) {
       clearStateCookie();
-      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason: 'no_refresh_token', provider: 'google-drive' } }));
+      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason: 'no_refresh_token', provider: 'google-drive' } }));
     }
 
     const ownershipFirmId = resolvedOwnershipFirmId
@@ -447,6 +497,7 @@ const googleCallback = async (req, res) => {
     return res.redirect(buildFrontendStorageRedirect({
       firmSlug,
       returnTo,
+      returnOrigin,
       params: { provider: 'google-drive', connected: '1' },
     }));
   } catch (error) {
@@ -458,14 +509,15 @@ const googleCallback = async (req, res) => {
       return res.redirect(buildFrontendStorageRedirect({
         firmSlug,
         returnTo,
+        returnOrigin,
         params: { error: 'oauth_failed', reason: String(error.code).toLowerCase(), provider: 'google-drive' },
       }));
     }
     if (error instanceof StorageValidationError) {
-      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason: 'storage_configuration_invalid', provider: 'google-drive' } }));
+      return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason: 'storage_configuration_invalid', provider: 'google-drive' } }));
     }
     log.error('[STORAGE]', { event: 'oauth_failed', tenantId: activeTenantId, message: error.message });
-    return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, params: { error: 'oauth_failed', reason: 'oauth_failed', provider: 'google-drive' } }));
+    return res.redirect(buildFrontendStorageRedirect({ firmSlug, returnTo, returnOrigin, params: { error: 'oauth_failed', reason: 'oauth_failed', provider: 'google-drive' } }));
   }
 };
 

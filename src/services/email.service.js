@@ -229,7 +229,7 @@ const sendEmailNow = async (mailOptions) => {
     } catch (error) {
       recordFailure('smtp');
       log.error(`[EMAIL] Failed to send email via Brevo: ${error.message}`);
-      throw new Error('Failed to send email. Please check server logs for details.');
+      throw new Error(`Failed to send email: ${error?.message || 'Please check server logs for details.'}`);
     }
   }
 
@@ -351,7 +351,9 @@ const sendPasswordSetupEmail = async ({
   invitedBy = null,
 }) => {
   const normalizedFirmSlug = normalizeFirmSlug(firmSlug);
-  const setupLink = `${frontendUrl}/setup-password?token=${token}`;
+  const setupLink = normalizedFirmSlug
+    ? `${frontendUrl}/${normalizedFirmSlug}/setup-password?token=${token}`
+    : `${frontendUrl}/setup-password?token=${token}`;
   const firmLoginUrl = normalizedFirmSlug ? `${frontendUrl}/${normalizedFirmSlug}/login` : null;
   const normalizedRole = String(role || '').trim().toUpperCase();
   const isAdminInvite = normalizedRole === 'ADMIN';

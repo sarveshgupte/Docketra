@@ -58,7 +58,7 @@ export const ROUTES = {
   SETTINGS: (firmSlug) => `/app/firm/${firmSlug}/settings`,
   COMPARE: '/compare',
   COMPARE_DOCKETSHQ_EXCEL_WHATSAPP: '/compare/docketshq-vs-excel-whatsapp',
-  COMPARE_EXCEL_WHATSAPP: '/compare/docketra-vs-excel-whatsapp',
+  COMPARE_EXCEL_WHATSAPP: '/compare/docketshq-vs-excel-whatsapp',
   SOLUTIONS: '/solutions',
   SOLUTIONS_COMPANY_SECRETARIES: '/solutions/company-secretaries',
   SOLUTIONS_CORPORATE_LEGAL: '/solutions/corporate-legal-teams',

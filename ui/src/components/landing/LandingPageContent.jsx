@@ -312,7 +312,7 @@ const HeroSection = ({ onOpenTour }) => (
                 <span>Corporate Legal Teams</span>
               </Link>
               <Link
-                to="/compare/docketra-vs-excel-whatsapp"
+                to="/compare/docketshq-vs-excel-whatsapp"
                 className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-950/40 px-3 py-1 font-medium text-amber-300 hover:border-amber-400 hover:text-amber-200 transition-colors"
               >
                 <span>vs. Excel &amp; WhatsApp</span>
@@ -324,7 +324,7 @@ const HeroSection = ({ onOpenTour }) => (
           <div className="flex flex-wrap items-center gap-3.5 pt-3">
             <Link
               to="/signup"
-              aria-label="Create workspace — Request early access"
+              aria-label="Create workspace"
               className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-amber-400 px-6 text-sm font-bold text-slate-950 transition-[transform,background-color,box-shadow] duration-150 ease-out hover:bg-amber-300 hover:shadow-md hover:shadow-amber-400/20 enabled:active:scale-[0.96] cursor-pointer"
             >
               <span>Create workspace</span>
@@ -492,7 +492,7 @@ const HowItWorksSection = () => (
             }`}
           >
             <span className="font-mono text-sm font-bold text-amber-400 block">
-              {item.step} /
+              {`${item.step} /`}
             </span>
             <h3 className="mt-8 text-lg font-bold text-white">{item.title}</h3>
             <p className="mt-3 text-sm leading-relaxed text-slate-400">{item.desc}</p>
@@ -734,7 +734,7 @@ const FinalCtaSection = () => (
         <div className="pt-6 flex flex-wrap items-center justify-center gap-3.5">
           <Link
             to="/signup"
-            aria-label="Create workspace — Request early access"
+            aria-label="Create workspace"
             className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-amber-400 px-7 text-sm font-bold text-slate-950 transition-[transform,background-color,box-shadow] duration-150 ease-out hover:bg-amber-300 hover:shadow-md hover:shadow-amber-400/20 enabled:active:scale-[0.96] cursor-pointer"
           >
             <span>Create workspace</span>
@@ -796,7 +796,7 @@ export const MarketingFooter = () => (
           <Link to="/solutions/corporate-legal-teams" className="hover:text-amber-400 transition-colors whitespace-nowrap">
             Corporate Legal
           </Link>
-          <Link to="/compare/docketra-vs-excel-whatsapp" className="text-amber-400 hover:text-amber-300 font-semibold transition-colors whitespace-nowrap">
+          <Link to="/compare/docketshq-vs-excel-whatsapp" className="text-amber-400 hover:text-amber-300 font-semibold transition-colors whitespace-nowrap">
             vs. Excel &amp; WhatsApp
           </Link>
         </nav>
@@ -804,7 +804,7 @@ export const MarketingFooter = () => (
 
       <div className="pt-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs text-slate-500">
         <p className="leading-relaxed">
-          &copy; {new Date().getFullYear()} DocketsHQ. Made in India for professional firms. 100% Google Drive BYOS.
+          {`© ${new Date().getFullYear()} DocketsHQ. Made in India for professional firms. 100% Google Drive BYOS.`}
         </p>
 
         <nav aria-label="Footer legal navigation" className="flex flex-wrap items-center gap-x-6 gap-y-1 font-medium">

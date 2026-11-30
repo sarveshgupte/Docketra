@@ -19,6 +19,8 @@ export const SetPasswordPage = () => {
   const [searchParams] = useSearchParams();
   const { firmSlug } = useParams();
   const token = searchParams.get('token');
+  const queryFirmSlug = searchParams.get('firmSlug') || '';
+  const initialFirmSlug = firmSlug || queryFirmSlug || '';
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -27,6 +29,7 @@ export const SetPasswordPage = () => {
   const [firmData, setFirmData] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const resolvedFirmSlug = firmSlug || queryFirmSlug || firmData?.firmSlug || '';
 
   useEffect(() => {
     if (!token) {
@@ -36,7 +39,7 @@ export const SetPasswordPage = () => {
 
   useEffect(() => {
     const loadFirmData = async () => {
-      if (!firmSlug) {
+      if (!initialFirmSlug) {
         setFirmData({});
         setFirmLoading(false);
         return;
@@ -44,7 +47,7 @@ export const SetPasswordPage = () => {
 
       try {
         setFirmLoading(true);
-        const response = await api.get(`/public/firms/${firmSlug}`);
+        const response = await api.get(`/public/firms/${initialFirmSlug}`);
 
         if (response.data.success) {
           const firm = response.data.data;
@@ -54,7 +57,7 @@ export const SetPasswordPage = () => {
             localStorage.removeItem(STORAGE_KEYS.FIRM_SLUG);
           } else {
             setFirmData(firm);
-            localStorage.setItem(STORAGE_KEYS.FIRM_SLUG, firmSlug);
+            localStorage.setItem(STORAGE_KEYS.FIRM_SLUG, initialFirmSlug);
           }
         }
       } catch (err) {
@@ -68,7 +71,7 @@ export const SetPasswordPage = () => {
     };
 
     loadFirmData();
-  }, [firmSlug]);
+  }, [initialFirmSlug]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -106,9 +109,9 @@ export const SetPasswordPage = () => {
 
       if (response.success) {
         setSuccess(true);
-        const resolvedFirmSlug = response.firmSlug || firmSlug || null;
+        const nextFirmSlug = response.firmSlug || resolvedFirmSlug || null;
         const redirectPath = response.redirectUrl
-          || (resolvedFirmSlug ? `/${resolvedFirmSlug}/login` : '/login');
+          || (nextFirmSlug ? `/${nextFirmSlug}/login` : '/login');
         setTimeout(() => {
           window.location.href = redirectPath;
         }, 2000);
@@ -135,11 +138,11 @@ export const SetPasswordPage = () => {
   };
 
   const handleGoogleSignup = () => {
-    if (!token || !firmSlug) return;
+    if (!token || !resolvedFirmSlug) return;
 
     const params = new URLSearchParams({
       intent: 'signup',
-      firmSlug,
+      firmSlug: resolvedFirmSlug,
       setupToken: token,
       returnTo: window.location.origin,
     });
@@ -258,7 +261,7 @@ export const SetPasswordPage = () => {
             Set Password
           </Button>
 
-          {firmSlug && token && (
+          {resolvedFirmSlug && token && (
             <div className="mt-3">
               <Button
                 type="button"

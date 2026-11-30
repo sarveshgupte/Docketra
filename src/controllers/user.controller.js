@@ -602,7 +602,9 @@ const completeProfile = async (req, res) => {
         name: updatedUser.name,
         xid: updatedUser.xid || updatedUser.xID,
         firmId: createdFirm?._id?.toString?.() || updatedUser.firmId?.toString?.(),
+        firmSlug: createdFirm?.firmSlug || null,
         role: updatedUser.role,
+        req,
       });
     } catch (emailError) {
       log.error('[ONBOARDING] Failed to send welcome email', {

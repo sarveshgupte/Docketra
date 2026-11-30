@@ -19,7 +19,7 @@ const PUBLIC_ROUTES = [
   '/solutions/company-secretaries',
   '/solutions/chartered-accountants',
   '/solutions/corporate-legal-teams',
-  '/compare/docketra-vs-excel-whatsapp',
+  '/compare/docketshq-vs-excel-whatsapp',
   '/about',
   '/contact',
   '/security',

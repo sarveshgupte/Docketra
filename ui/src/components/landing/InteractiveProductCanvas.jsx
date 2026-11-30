@@ -466,7 +466,7 @@ export function InteractiveProductCanvas({ className = '' }) {
                   <span>Client Document Drop Link (No login required for client):</span>
                   <button
                     type="button"
-                    onClick={() => handleCopy('drop', 'https://docketra.in/u/mehta-associates/zenith-upload-2026')}
+                    onClick={() => handleCopy('drop', 'https://docketshq.com/u/mehta-associates/zenith-upload-2026')}
                     className="font-mono text-amber-800 hover:text-amber-950 font-medium cursor-pointer underline focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-slate-950 active:opacity-75"
                   >
                     {copiedKey === 'drop' ? 'Copied link' : 'Copy upload link'}

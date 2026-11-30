@@ -674,9 +674,9 @@ export default function PcsCommandCenter() {
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white">
               PCS Command Center
             </h1>
-            {/* docketra.in enterprise badge */}
+            {/* docketshq.com enterprise badge */}
             <span className="inline-flex items-center px-2 py-0.5 rounded-xs text-[11px] font-mono font-medium bg-slate-100 dark:bg-slate-800 text-sky-600 dark:text-sky-400 border border-slate-300 dark:border-slate-700">
-              docketra.in
+              docketshq.com
             </span>
           </div>
         </div>

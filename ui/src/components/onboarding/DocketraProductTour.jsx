@@ -45,7 +45,7 @@ const TOUR_STEPS = [
     category: 'Document Security',
     icon: HardDrive,
     color: 'text-amber-600',
-    description: 'All filings, workpapers, and client documents are saved directly into your firm’s connected Google Drive. Docketra never takes custody of confidential files.',
+    description: 'All filings, workpapers, and client documents are saved directly into your firm’s connected Google Drive. DocketsHQ never takes custody of confidential files.',
     tip: 'Documents are automatically organized by client name and docket matter.',
   },
 ];
@@ -87,7 +87,7 @@ export function DocketraProductTour({ isOpen, onClose, onCompleteTour, onAddFirs
           <div className="flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
             <span className="text-[11px] font-mono uppercase tracking-wider text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-medium">
-              Docketra Tour · Step {currentStep.step} of {TOUR_STEPS.length}
+              DocketsHQ Tour · Step {currentStep.step} of {TOUR_STEPS.length}
             </span>
           </div>
           <button

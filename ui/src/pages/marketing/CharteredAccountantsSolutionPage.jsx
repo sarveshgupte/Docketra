@@ -571,7 +571,7 @@ export const CharteredAccountantsSolutionPage = () => {
                     <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
                   </div>
                   <span className="ml-2 font-mono text-[11px] text-slate-500 truncate">
-                    docketra.in/app/ca-firm/live-dashboard
+                    docketshq.com/app/ca-firm/live-dashboard
                   </span>
                 </div>
                 <span className="rounded bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 border border-amber-200 font-mono shrink-0">

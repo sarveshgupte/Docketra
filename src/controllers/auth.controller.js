@@ -3996,6 +3996,8 @@ const authSignupService = createAuthSignupService({
   getSession,
   mongoose,
   User,
+  buildSuccessfulLoginPayload,
+  setAuthCookies: (...args) => authSessionService.setAuthCookies(...args),
 });
 
 const signupInit = async (req, res) => authSignupService.signupInit(req, res);
@@ -4152,6 +4154,7 @@ const provisionGoogleWorkspaceAccount = async ({
   firmName,
   phone,
   googleSubject,
+  returnOrigin = null,
 }) => {
   const session = await mongoose.startSession();
   let created = null;
@@ -4185,7 +4188,7 @@ const provisionGoogleWorkspaceAccount = async ({
     return null;
   }
 
-  await signupService.sendSignupWelcomeEmail({
+  const welcomeEmailResult = await signupService.sendSignupWelcomeEmail({
     name: name || 'Primary Admin',
     email,
     xid: created.adminXID,
@@ -4193,7 +4196,15 @@ const provisionGoogleWorkspaceAccount = async ({
     firmSlug: created.firmSlug,
     authProvider: 'google',
     req,
+    returnOrigin,
   });
+  if (welcomeEmailResult && welcomeEmailResult.success === false) {
+    log.warn('[AUTH][provisionGoogleWorkspaceAccount] Welcome email dispatch failed', {
+      firmSlug: created.firmSlug,
+      adminXID: created.adminXID,
+      error: welcomeEmailResult.error || 'unknown',
+    });
+  }
 
   const exchangeToken = await issueGoogleExchangeToken({
     userId: created.userId,
@@ -4276,6 +4287,7 @@ const handleGoogleWorkspaceSignupCallback = async ({
   googleEmail,
   googleName,
   resolvedFirmSlug,
+  returnOrigin = null,
 }) => {
   const existingUser = await User.findOne({
     email: googleEmail,
@@ -4328,6 +4340,7 @@ const handleGoogleWorkspaceSignupCallback = async ({
       firmName,
       phone: state.phone || null,
       googleSubject: googleSub,
+      returnOrigin,
     });
     if (!provisioned) {
       return respond({ error: 'SIGNUP_FAILED' });
@@ -4561,6 +4574,7 @@ const googleAuthCallback = async (req, res) => {
         googleEmail,
         googleName,
         resolvedFirmSlug,
+        returnOrigin,
       });
     }
 

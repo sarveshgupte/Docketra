@@ -18,7 +18,7 @@ test('robots.txt exists, disallows private routes, and references sitemap', () =
   assert.match(content, /Disallow:\s*\/admin/, 'robots.txt must disallow /admin');
   assert.match(content, /Disallow:\s*\/api/, 'robots.txt must disallow /api');
   assert.match(content, /Allow:\s*\/\s*$/m, 'robots.txt must explicitly allow /');
-  assert.match(content, /Sitemap:\s*https:\/\/docketra\.in\/sitemap\.xml/, 'robots.txt must reference https://docketra.in/sitemap.xml');
+  assert.match(content, /Sitemap:\s*https:\/\/docketshq\.com\/sitemap\.xml/, 'robots.txt must reference https://docketshq.com/sitemap.xml');
 });
 
 test('sitemap.xml exists and includes all 14 public routes with valid schema', () => {
@@ -30,20 +30,20 @@ test('sitemap.xml exists and includes all 14 public routes with valid schema', (
   assert.ok(content.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'), 'sitemap must have urlset schema');
 
   const expectedRoutes = [
-    'https://docketra.in/',
-    'https://docketra.in/features',
-    'https://docketra.in/pricing',
-    'https://docketra.in/solutions/company-secretaries',
-    'https://docketra.in/solutions/chartered-accountants',
-    'https://docketra.in/solutions/corporate-legal-teams',
-    'https://docketra.in/compare/docketra-vs-excel-whatsapp',
-    'https://docketra.in/about',
-    'https://docketra.in/contact',
-    'https://docketra.in/security',
-    'https://docketra.in/signup',
-    'https://docketra.in/terms',
-    'https://docketra.in/privacy',
-    'https://docketra.in/acceptable-use',
+    'https://docketshq.com/',
+    'https://docketshq.com/features',
+    'https://docketshq.com/pricing',
+    'https://docketshq.com/solutions/company-secretaries',
+    'https://docketshq.com/solutions/chartered-accountants',
+    'https://docketshq.com/solutions/corporate-legal-teams',
+    'https://docketshq.com/compare/docketshq-vs-excel-whatsapp',
+    'https://docketshq.com/about',
+    'https://docketshq.com/contact',
+    'https://docketshq.com/security',
+    'https://docketshq.com/signup',
+    'https://docketshq.com/terms',
+    'https://docketshq.com/privacy',
+    'https://docketshq.com/acceptable-use',
   ];
 
   for (const url of expectedRoutes) {
@@ -52,7 +52,7 @@ test('sitemap.xml exists and includes all 14 public routes with valid schema', (
 
   // Ensure no private routes leak into sitemap
   for (const privatePath of ['/dashboard', '/app', '/login', '/admin', '/superadmin', '/api']) {
-    assert.ok(!content.includes(`https://docketra.in${privatePath}<`), `sitemap must NOT contain ${privatePath}`);
+    assert.ok(!content.includes(`https://docketshq.com${privatePath}<`), `sitemap must NOT contain ${privatePath}`);
   }
 });
 
@@ -70,10 +70,10 @@ test('index.html contains enhanced metadata and JSON-LD structured data', () => 
   // Title & description
   assert.ok(content.includes('<title>DocketsHQ — The Company Brain for Indian Professional Firms</title>'), 'index.html title must match');
   assert.match(content, /<meta\s+name="description"\s+content="[^"]*CS, CA, and legal firms[^"]*"/, 'index.html description must mention CS, CA, and legal firms');
-  assert.ok(content.includes('<link rel="canonical" href="https://docketra.in/" />'), 'index.html must have canonical link');
+  assert.ok(content.includes('<link rel="canonical" href="https://docketshq.com/" />'), 'index.html must have canonical link');
 
   // Open Graph
-  assert.ok(content.includes('<meta property="og:image" content="https://docketra.in/og-image.png" />'), 'og:image must be absolute');
+  assert.ok(content.includes('<meta property="og:image" content="https://docketshq.com/og-image.png" />'), 'og:image must be absolute');
   assert.ok(content.includes('<meta name="twitter:card" content="summary_large_image" />'), 'twitter card must be summary_large_image');
 
   // JSON-LD

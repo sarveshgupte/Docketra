@@ -30,10 +30,10 @@ import {
   connectGoogleDrive,
   disconnectStorage,
   getStorageConfiguration,
+  recoverStorageRoot,
   verifyStorageBoundary,
 } from '../../services/storageService';
 import { ROUTES } from '../../constants/routes';
-import { isAlternativeStorageEnabled } from '../../utils/storageOptions';
 import { productUpdatesService } from '../../services/productUpdatesService';
 import { normalizeOnboardingRole } from '../../components/onboarding/roleOnboardingContent';
 
@@ -59,7 +59,6 @@ export function WorkspaceSetupPage() {
 
   const firmSlug = routeFirmSlug || user?.firmSlug || user?.firm?.firmSlug || '';
   const initialStep = Number(searchParams.get('step')) || 1;
-  const showAltStorageOptions = isAlternativeStorageEnabled();
 
   const isPrimaryAdmin = user?.role === 'PRIMARY_ADMIN';
   const isSetupComplete = user?.firm?.isSetupComplete === true || user?.isSetupComplete === true;
@@ -79,26 +78,13 @@ export function WorkspaceSetupPage() {
   // Step 1 Form: Firm Identity
   const [firmName, setFirmName] = useState(user?.firm?.name || user?.firmName || '');
   const [isEditingFirmName, setIsEditingFirmName] = useState(false);
-  const [practiceType, setPracticeType] = useState('PCS');
+  const [practiceType, setPracticeType] = useState(user?.firm?.practiceType || 'PCS');
 
   // Step 2 Form: Storage Configuration
   const [storageConfig, setStorageConfig] = useState(null);
   const [verifyingBoundary, setVerifyingBoundary] = useState(false);
+  const [recoveringRoot, setRecoveringRoot] = useState(false);
   const [boundaryReport, setBoundaryReport] = useState(null);
-  const [localFolderPath, setLocalFolderPath] = useState(() => (
-    typeof window !== 'undefined' ? window.localStorage?.getItem('docketra:local_storage_folder') || '' : ''
-  ));
-  const [isEditingLocalPath, setIsEditingLocalPath] = useState(false);
-  const [customLocalInput, setCustomLocalInput] = useState(() => (
-    typeof window !== 'undefined' ? window.localStorage?.getItem('docketra:local_storage_folder') || '' : ''
-  ));
-  const [officeServerPath, setOfficeServerPath] = useState(() => (
-    typeof window !== 'undefined' ? window.localStorage?.getItem('docketra:office_server_path') || '' : ''
-  ));
-  const [isEditingOfficeServer, setIsEditingOfficeServer] = useState(false);
-  const [customOfficeServerInput, setCustomOfficeServerInput] = useState(() => (
-    typeof window !== 'undefined' ? window.localStorage?.getItem('docketra:office_server_path') || '' : ''
-  ));
 
   // Step 3 Form: Employee Invitations
   const [invites, setInvites] = useState([
@@ -121,10 +107,17 @@ export function WorkspaceSetupPage() {
   // Load storage state and workbaskets
   const refreshStorageAndWorkbaskets = async () => {
     try {
-      const [storageRes, wbRes] = await Promise.allSettled([
+      const [storageRes, wbRes, firmSettingsRes] = await Promise.allSettled([
         getStorageConfiguration(),
         adminApi.listWorkbaskets(),
+        adminApi.getFirmSettings(),
       ]);
+      if (firmSettingsRes.status === 'fulfilled') {
+        const savedPractice = firmSettingsRes.value?.data?.firm?.practiceType;
+        if (savedPractice) {
+          setPracticeType(savedPractice);
+        }
+      }
       if (storageRes.status === 'fulfilled') {
         const cfg = storageRes.value?.data || storageRes.value;
         setStorageConfig(cfg);
@@ -192,15 +185,13 @@ export function WorkspaceSetupPage() {
     try {
       await adminApi.updateFirmSettings({
         firm: {
-          name: firmName.trim(),
           practiceType,
         },
       });
       showSuccess('Firm specialization saved');
       setCurrentStep(2);
-    } catch (_err) {
-      // Non-blocking: proceed to next step
-      setCurrentStep(2);
+    } catch (err) {
+      showError(err?.message || 'Unable to save firm specialization right now');
     } finally {
       setLoading(false);
     }
@@ -231,7 +222,12 @@ export function WorkspaceSetupPage() {
     try {
       const res = await verifyStorageBoundary();
       setBoundaryReport(res);
-      showSuccess('Privacy check passed: 0 external files accessible');
+      if (res?.verified === true) {
+        const accessible = res?.boundaryAudit?.externalFilesAccessible ?? 0;
+        showSuccess(`Privacy check passed: ${accessible} external files accessible`);
+      } else {
+        showError('Storage root check needs attention. Repair or reconnect your Google Drive root folder.');
+      }
     } catch (_err) {
       showError('Unable to check privacy boundary');
     } finally {
@@ -239,62 +235,22 @@ export function WorkspaceSetupPage() {
     }
   };
 
-  const handlePickLocalFolder = async () => {
-    if (typeof window !== 'undefined' && 'showDirectoryPicker' in window) {
-      try {
-        const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
-        const folderName = dirHandle.name;
-        const displayPath = `Local PC: \\${folderName}`;
-        setLocalFolderPath(displayPath);
-        setCustomLocalInput(displayPath);
-        setIsEditingLocalPath(false);
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem('docketra:local_storage_folder', displayPath);
-          window.localStorage.setItem('docketra:storage_type', 'local_disk');
-        }
-        showSuccess(`Selected local folder: ${folderName}`);
-      } catch (err) {
-        if (err.name !== 'AbortError') {
-          showError('Could not open folder picker. You can enter your folder path below.');
-          setIsEditingLocalPath(true);
-        }
+  const handleRecoverStorageRoot = async () => {
+    setRecoveringRoot(true);
+    try {
+      await recoverStorageRoot();
+      const verifiedRes = await verifyStorageBoundary();
+      setBoundaryReport(verifiedRes);
+      if (verifiedRes?.verified === true) {
+        showSuccess('Google Drive root folder repaired and verified.');
+      } else {
+        showError('Root folder recovery ran, but verification still needs Google Drive reconnection.');
       }
-    } else {
-      setIsEditingLocalPath(true);
-      showInfo('Directory picker is not supported on this browser. You can enter your folder path.');
+    } catch (err) {
+      showError(err?.message || 'Unable to repair Google Drive root folder. Please switch/reconnect account.');
+    } finally {
+      setRecoveringRoot(false);
     }
-  };
-
-  const handleSaveManualLocalPath = (e) => {
-    e?.preventDefault();
-    if (!customLocalInput.trim()) {
-      showError('Please enter a folder path');
-      return;
-    }
-    const pathStr = customLocalInput.trim();
-    setLocalFolderPath(pathStr);
-    setIsEditingLocalPath(false);
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem('docketra:local_storage_folder', pathStr);
-      window.localStorage.setItem('docketra:storage_type', 'local_disk');
-    }
-    showSuccess('Local folder path saved');
-  };
-
-  const handleSaveOfficeServerPath = (e) => {
-    e?.preventDefault();
-    if (!customOfficeServerInput.trim()) {
-      showError('Please enter an office server or network share path');
-      return;
-    }
-    const pathStr = customOfficeServerInput.trim();
-    setOfficeServerPath(pathStr);
-    setIsEditingOfficeServer(false);
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem('docketra:office_server_path', pathStr);
-      window.localStorage.setItem('docketra:storage_type', 'office_server');
-    }
-    showSuccess('Office server path saved');
   };
 
   // Step 3 Actions: Employee Invitations
@@ -317,6 +273,7 @@ export function WorkspaceSetupPage() {
   const handleSendInvitesAndContinue = async () => {
     if (validInvites.length === 0) {
       setSentInvitesCount(0);
+      setInviteStatus('');
       setCurrentStep(4);
       return;
     }
@@ -324,24 +281,38 @@ export function WorkspaceSetupPage() {
     setLoading(true);
     setInviteStatus(`Sending ${validInvites.length} invitation(s)...`);
     let sentCount = 0;
+    const failedInvites = [];
     const defaultTeamId = workbaskets[0]?._id || workbaskets[0]?.id || null;
 
     for (const invite of validInvites) {
+      const normalizedInviteEmail = invite.email.trim().toLowerCase();
       try {
         await adminApi.createUser({
-          email: invite.email.trim().toLowerCase(),
-          name: invite.name.trim() || invite.email.split('@')[0],
+          email: normalizedInviteEmail,
+          name: invite.name.trim() || normalizedInviteEmail.split('@')[0],
           role: invite.role,
           teamIds: defaultTeamId ? [defaultTeamId] : [],
         });
         sentCount += 1;
-      } catch (_err) {
-        // Non-blocking
+      } catch (err) {
+        failedInvites.push(`${normalizedInviteEmail} (${err?.message || 'failed'})`);
       }
     }
 
     setSentInvitesCount(sentCount);
     setLoading(false);
+
+    if (failedInvites.length > 0) {
+      setInviteStatus(`Failed to invite: ${failedInvites.join(', ')}`);
+      showError(
+        sentCount > 0
+          ? `Sent ${sentCount} invitation(s), but ${failedInvites.length} failed.`
+          : `Unable to send invitation(s): ${failedInvites.join(', ')}`
+      );
+      return;
+    }
+
+    setInviteStatus('');
     showSuccess(`Sent ${sentCount} invitation(s)`);
     setCurrentStep(4);
   };
@@ -720,20 +691,18 @@ export function WorkspaceSetupPage() {
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-sm bg-sky-50 border border-sky-200 text-sky-900 text-xs font-mono font-semibold uppercase">
                 <HardDrive className="h-3.5 w-3.5 text-sky-700" />
-                {showAltStorageOptions ? 'Step 2: Choose where to store your files' : 'Step 2: Connect Firm Google Drive'}
+                Step 2: Connect Firm Google Drive (BYOS)
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
                 Your files stay in your hands
               </h1>
               <p className="text-sm text-slate-600">
-                {showAltStorageOptions
-                  ? 'Choose where DocketsHQ saves your client documents, filings, and notices. DocketsHQ never stores copies of your private files on its own servers.'
-                  : 'Connect your firm’s Google Drive so DocketsHQ stores client documents, filings, and notices directly in your own drive—never on DocketsHQ servers.'}
+                Connect your firm&apos;s Google Drive so DocketsHQ stores client documents, filings, and notices directly in your own drive—never on DocketsHQ servers.
               </p>
             </div>
 
             {/* Storage Options Grid */}
-            <div className={showAltStorageOptions ? 'grid grid-cols-1 lg:grid-cols-3 gap-4' : 'max-w-xl'}>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Option 1: Google Drive (Cloud + Computer Sync) */}
               <div
                 className={`p-5 rounded-lg border flex flex-col justify-between transition-all ${
@@ -768,24 +737,60 @@ export function WorkspaceSetupPage() {
                   </div>
 
                   {isGoogleDriveConnected ? (
-                    <div className="p-3 rounded-md bg-emerald-50/60 border border-emerald-200 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-emerald-900 font-semibold text-xs truncate">
-                          <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <div
+                      className={`p-3 rounded-md border space-y-2 ${
+                        boundaryReport && boundaryReport.verified === false
+                          ? 'bg-amber-50/70 border-amber-300'
+                          : 'bg-emerald-50/60 border-emerald-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className={`flex items-center gap-1.5 font-semibold text-xs truncate ${
+                            boundaryReport && boundaryReport.verified === false ? 'text-amber-950' : 'text-emerald-900'
+                          }`}
+                        >
+                          <Check
+                            className={`h-4 w-4 shrink-0 ${
+                              boundaryReport && boundaryReport.verified === false ? 'text-amber-600' : 'text-emerald-600'
+                            }`}
+                          />
                           <span className="truncate">{storageConfig?.connectedEmail || 'Google Drive connected'}</span>
                         </div>
                         <button
                           type="button"
                           onClick={handleVerifyBoundary}
-                          disabled={verifyingBoundary}
-                          className="px-2 py-0.5 rounded-sm bg-white hover:bg-emerald-50 border border-emerald-300 text-[10px] font-mono text-emerald-800 transition-colors cursor-pointer shrink-0"
+                          disabled={verifyingBoundary || recoveringRoot}
+                          className="px-2 py-0.5 rounded-sm bg-white hover:bg-slate-50 border border-slate-300 text-[10px] font-mono text-slate-800 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                         >
                           {verifyingBoundary ? 'Checking…' : 'Check Privacy'}
                         </button>
                       </div>
-                      <p className="text-[11px] text-emerald-800 leading-snug">
-                        Privacy check passed: DocketsHQ only accesses its own firm folder. 0 external files accessible.
-                      </p>
+
+                      {boundaryReport && boundaryReport.verified === false ? (
+                        <div className="space-y-2">
+                          <p className="text-[11px] text-amber-900 leading-snug">
+                            Root verification needs attention ({boundaryReport?.boundaryAudit?.rootManifestIntegrity || boundaryReport?.status || 'CHECK_REQUIRED'}). Repair the Drive root folder or reconnect your Google account.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleRecoverStorageRoot}
+                            disabled={recoveringRoot || verifyingBoundary}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-900 hover:bg-amber-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${recoveringRoot ? 'animate-spin' : ''}`} />
+                            {recoveringRoot ? 'Repairing Root…' : 'Repair Root Folder'}
+                          </button>
+                        </div>
+                      ) : boundaryReport && boundaryReport.verified === true ? (
+                        <p className="text-[11px] text-emerald-800 leading-snug">
+                          Privacy check passed: DocketsHQ only accesses its own firm folder. {boundaryReport?.boundaryAudit?.externalFilesAccessible ?? 0} external files accessible.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-emerald-800 leading-snug">
+                          Google Drive BYOS is linked. Run &ldquo;Check Privacy&rdquo; to verify folder isolation.
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500">
@@ -826,202 +831,91 @@ export function WorkspaceSetupPage() {
                 </div>
               </div>
 
-              {showAltStorageOptions && (
-                <>
-              {/* Option 2: This Computer's Hard Drive */}
+              {/* Option 2: This Computer's Hard Drive (Coming Soon) */}
               <div
-                className={`p-5 rounded-lg border flex flex-col justify-between transition-all ${
-                  localFolderPath
-                    ? 'bg-slate-50/80 border-slate-400 shadow-xs ring-1 ring-slate-400'
-                    : 'bg-white border-slate-200 shadow-xs hover:border-slate-300'
-                }`}
+                aria-disabled="true"
+                className="p-5 rounded-lg border border-slate-200 bg-slate-50/70 flex flex-col justify-between opacity-85"
               >
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="h-9 w-9 rounded-md bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-700">
+                      <div className="h-9 w-9 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500">
                         <Laptop className="h-5 w-5" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-slate-900">This Computer</h3>
+                        <h3 className="text-sm font-bold text-slate-800">Local PC</h3>
                         <p className="text-[11px] text-slate-500">Local Hard Drive</p>
                       </div>
                     </div>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-[10px] font-semibold bg-slate-100 border border-slate-200 text-slate-700">
-                      Local PC only
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 shrink-0">
+                      Coming Soon
                     </span>
                   </div>
 
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Save files straight into a folder on this computer (like D:\Clients). Never uploads to any cloud.
+                    Save files straight into a local folder on your office workstation without uploading to cloud storage.
                   </p>
 
-                  <div className="p-2.5 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-                    <span className="font-semibold text-slate-800 block">Fast &amp; Private</span>
-                    Works completely offline. Files stay on this PC and won&apos;t be available from other laptops.
+                  <div className="p-2.5 rounded-md bg-white border border-slate-200 text-[11px] text-slate-500 space-y-1">
+                    <span className="font-semibold text-slate-700 block">In Pilot Roadmap</span>
+                    Direct Local PC folder binding is currently paused. Connect Google Drive BYOS for active workspaces.
                   </div>
-
-                  {localFolderPath && !isEditingLocalPath ? (
-                    <div className="p-3 rounded-md bg-slate-100 border border-slate-300 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-mono uppercase text-slate-600 font-semibold">Active Folder</span>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingLocalPath(true)}
-                          className="text-[10px] text-blue-600 hover:underline font-semibold cursor-pointer"
-                        >
-                          Change
-                        </button>
-                      </div>
-                      <p className="text-xs font-mono text-slate-900 font-semibold break-all">
-                        {localFolderPath}
-                      </p>
-                    </div>
-                  ) : (
-                    isEditingLocalPath && (
-                      <form onSubmit={handleSaveManualLocalPath} className="space-y-2">
-                        <input
-                          type="text"
-                          value={customLocalInput}
-                          onChange={(e) => setCustomLocalInput(e.target.value)}
-                          placeholder="e.g. D:\DocketsHQ\Clients"
-                          className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 font-mono focus:outline-none focus:border-slate-950"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="submit"
-                            className="px-3 py-1 rounded bg-slate-950 text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
-                          >
-                            Save path
-                          </button>
-                          {localFolderPath && (
-                            <button
-                              type="button"
-                              onClick={() => setIsEditingLocalPath(false)}
-                              className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          )}
-                        </div>
-                      </form>
-                    )
-                  )}
                 </div>
 
-                <div className="pt-4 mt-3 border-t border-slate-100">
+                <div className="pt-4 mt-3 border-t border-slate-200/80">
                   <button
                     type="button"
-                    onClick={handlePickLocalFolder}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs active:scale-[0.98]"
+                    disabled
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-slate-200 text-slate-500 font-semibold text-xs cursor-not-allowed"
                   >
                     <Folder className="h-3.5 w-3.5" />
-                    {localFolderPath ? 'Choose another folder' : 'Choose folder on this PC'}
+                    Coming Soon
                   </button>
                 </div>
               </div>
 
-              {/* Option 3: Office Server or Network Drive */}
+              {/* Option 3: Office Server or Network Drive (Coming Soon) */}
               <div
-                className={`p-5 rounded-lg border flex flex-col justify-between transition-all ${
-                  officeServerPath
-                    ? 'bg-purple-50/30 border-purple-300 shadow-xs ring-1 ring-purple-300'
-                    : 'bg-white border-slate-200 shadow-xs hover:border-slate-300'
-                }`}
+                aria-disabled="true"
+                className="p-5 rounded-lg border border-slate-200 bg-slate-50/70 flex flex-col justify-between opacity-85"
               >
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <div className="h-9 w-9 rounded-md bg-purple-50 border border-purple-200 flex items-center justify-center text-purple-700">
+                      <div className="h-9 w-9 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500">
                         <Server className="h-5 w-5" />
                       </div>
                       <div>
-                        <h3 className="text-sm font-bold text-slate-900">Office Server</h3>
+                        <h3 className="text-sm font-bold text-slate-800">Office Server</h3>
                         <p className="text-[11px] text-slate-500">Shared Network Drive</p>
                       </div>
                     </div>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-[10px] font-semibold bg-purple-50 border border-purple-200 text-purple-800">
-                      For office teams
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-[10px] font-semibold bg-amber-50 border border-amber-200 text-amber-800 shrink-0">
+                      Coming Soon
                     </span>
                   </div>
 
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Save files on a shared office computer, server, or NAS drive over the office Wi-Fi network.
+                    Save files on a shared office computer, server, or NAS drive over your private office network.
                   </p>
 
-                  <div className="p-2.5 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-                    <span className="font-semibold text-slate-800 block">Team Collaboration</span>
-                    Everyone in the office connected to the same network can view and work on the same client files.
+                  <div className="p-2.5 rounded-md bg-white border border-slate-200 text-[11px] text-slate-500 space-y-1">
+                    <span className="font-semibold text-slate-700 block">In Pilot Roadmap</span>
+                    LAN / NAS storage connectors are coming soon. Google Drive BYOS is active and supported now.
                   </div>
-
-                  {officeServerPath && !isEditingOfficeServer ? (
-                    <div className="p-3 rounded-md bg-purple-50/60 border border-purple-200 space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-mono uppercase text-purple-700 font-semibold">Active Server / Share</span>
-                        <button
-                          type="button"
-                          onClick={() => setIsEditingOfficeServer(true)}
-                          className="text-[10px] text-blue-600 hover:underline font-semibold cursor-pointer"
-                        >
-                          Change
-                        </button>
-                      </div>
-                      <p className="text-xs font-mono text-purple-950 font-semibold break-all">
-                        {officeServerPath}
-                      </p>
-                    </div>
-                  ) : (
-                    <form onSubmit={handleSaveOfficeServerPath} className="space-y-2">
-                      <label className="text-[11px] font-medium text-slate-700 block">
-                        Network folder or server address:
-                      </label>
-                      <input
-                        type="text"
-                        value={customOfficeServerInput}
-                        onChange={(e) => setCustomOfficeServerInput(e.target.value)}
-                        placeholder="e.g. \\OFFICE-PC\Clients or Z:\DocketsHQ"
-                        className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 font-mono focus:outline-none focus:border-slate-950"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="submit"
-                          className="px-3 py-1 rounded bg-slate-950 text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          Save server path
-                        </button>
-                        {officeServerPath && (
-                          <button
-                            type="button"
-                            onClick={() => setIsEditingOfficeServer(false)}
-                            className="text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
-                    </form>
-                  )}
                 </div>
 
-                <div className="pt-4 mt-3 border-t border-slate-100">
-                  {!isEditingOfficeServer && !officeServerPath ? (
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingOfficeServer(true)}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition-colors cursor-pointer shadow-xs active:scale-[0.98]"
-                    >
-                      <Server className="h-3.5 w-3.5" />
-                      Configure Network Drive
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 inline-flex items-center gap-1 font-medium">
-                      <Check className="h-3 w-3 text-emerald-600" /> Accessible across office Wi-Fi
-                    </span>
-                  )}
+                <div className="pt-4 mt-3 border-t border-slate-200/80">
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-slate-200 text-slate-500 font-semibold text-xs cursor-not-allowed"
+                  >
+                    <Server className="h-3.5 w-3.5" />
+                    Coming Soon
+                  </button>
                 </div>
               </div>
-                </>
-              )}
             </div>
 
             {/* Privacy Assurance Note */}
@@ -1251,7 +1145,7 @@ export function WorkspaceSetupPage() {
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                   <span>Firm Configured</span>
                 </div>
-                <p className="text-[11px] text-emerald-800 truncate">
+                <p className="text-[11px] text-emerald-800 leading-snug break-words">
                   {selectedPractice.label}
                 </p>
               </div>
@@ -1263,28 +1157,8 @@ export function WorkspaceSetupPage() {
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                     <span>Google Drive Active</span>
                   </div>
-                  <p className="text-[11px] text-emerald-800 truncate" title={storageConfig?.connectedEmail || 'Google Drive'}>
+                  <p className="text-[11px] text-emerald-800 break-all leading-snug" title={storageConfig?.connectedEmail || 'Google Drive'}>
                     {storageConfig?.connectedEmail || 'Google Drive'}
-                  </p>
-                </div>
-              ) : showAltStorageOptions && localFolderPath ? (
-                <div className="p-3 rounded-md bg-sky-50 border border-sky-200 text-sky-950 space-y-1">
-                  <div className="flex items-center gap-1.5 text-sky-800 font-bold">
-                    <Laptop className="h-4 w-4 shrink-0 text-sky-600" />
-                    <span>Local PC Storage</span>
-                  </div>
-                  <p className="text-[11px] text-sky-800 truncate" title={localFolderPath}>
-                    {localFolderPath}
-                  </p>
-                </div>
-              ) : showAltStorageOptions && officeServerPath ? (
-                <div className="p-3 rounded-md bg-purple-50 border border-purple-200 text-purple-950 space-y-1">
-                  <div className="flex items-center gap-1.5 text-purple-800 font-bold">
-                    <Server className="h-4 w-4 shrink-0 text-purple-600" />
-                    <span>Office Server</span>
-                  </div>
-                  <p className="text-[11px] text-purple-800 truncate" title={officeServerPath}>
-                    {officeServerPath}
                   </p>
                 </div>
               ) : (
@@ -1294,7 +1168,7 @@ export function WorkspaceSetupPage() {
                     <span>Standard Storage</span>
                   </div>
                   <p className="text-[11px] text-slate-600">
-                    Connect drive anytime in Settings
+                    Connect Google Drive BYOS anytime in Settings
                   </p>
                 </div>
               )}

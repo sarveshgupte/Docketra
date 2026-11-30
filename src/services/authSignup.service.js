@@ -8,6 +8,8 @@ const createAuthSignupService = (deps) => {
     getSession,
     mongoose,
     User,
+    buildSuccessfulLoginPayload,
+    setAuthCookies,
   } = deps;
 
   const buildSignupAuditMetadata = (req, email, firmName) => ({
@@ -156,6 +158,40 @@ const createAuthSignupService = (deps) => {
         description: 'Signup completed',
       });
 
+      let autoSignedIn = false;
+      let signedInUser = null;
+      if (
+        typeof buildSuccessfulLoginPayload === 'function'
+        && typeof setAuthCookies === 'function'
+        && result.userId
+      ) {
+        try {
+          const createdUser = await User.findById(result.userId);
+          if (createdUser) {
+            const loginPayload = await buildSuccessfulLoginPayload(req, createdUser, {
+              authMethod: 'Signup OTP',
+              resource: 'auth/signup/verify',
+              mfaRequired: false,
+            });
+            setAuthCookies(res, {
+              accessToken: loginPayload.accessToken,
+              refreshToken: loginPayload.refreshToken,
+            });
+            signedInUser = loginPayload.user || null;
+            autoSignedIn = true;
+          }
+        } catch (sessionError) {
+          log.warn('[AUTH][signupVerify] Failed to issue auto-login session cookies after signup verify', {
+            firmSlug: result.firmSlug,
+            message: sessionError?.message,
+          });
+        }
+      }
+
+      const resolvedRedirectPath = autoSignedIn
+        ? `/app/firm/${result.firmSlug}/setup`
+        : (result.redirectPath || `/app/firm/${result.firmSlug}/setup`);
+
       return res.status(201).json({
         success: true,
         message: result.message,
@@ -163,7 +199,13 @@ const createAuthSignupService = (deps) => {
           xid: result.xid,
           firmSlug: result.firmSlug,
           firmUrl: result.firmUrl,
-          redirectPath: result.redirectPath,
+          redirectPath: resolvedRedirectPath,
+          autoSignedIn,
+          user: signedInUser,
+          welcomeEmailSent: result.welcomeEmailSent !== false,
+          emailWarning: result.welcomeEmailSent === false
+            ? (result.welcomeEmailError || 'Welcome email could not be delivered automatically.')
+            : null,
         },
       });
     } catch (error) {

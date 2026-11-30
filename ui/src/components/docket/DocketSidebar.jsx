@@ -671,7 +671,7 @@ export const DocketSidebar = ({
                     clientName: clientName || cfsData?.basicInfo?.clientName || caseInfo?.clientName,
                     docketTitle: caseInfo?.title || caseInfo?.caseCategory,
                     docketNumber: caseInfo?.caseNumber || caseInfo?.caseId,
-                    uploadLink: uploadLinkResult?.link || 'https://docketra.in/upload/[link]',
+                    uploadLink: uploadLinkResult?.link || 'https://docketshq.com/upload/[link]',
                     validity: requestExpiry,
                     pin: uploadLinkResult?.pin || (requestRequirePin ? '••••' : null),
                     firmName: firmConfig?.name || user?.firmName || 'Our Firm',

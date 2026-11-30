@@ -125,7 +125,7 @@ export const CreateFirmModal = ({ isOpen, onClose, onSuccess }) => {
           />
           {slug && (
             <p className="mt-1 text-[11px] font-mono text-slate-500">
-              Workspace URL: <span className="text-slate-800 font-semibold">docketra.in/app/firm/{slug}</span>
+              Workspace URL: <span className="text-slate-800 font-semibold">docketshq.com/app/firm/{slug}</span>
             </p>
           )}
         </div>

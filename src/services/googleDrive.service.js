@@ -567,13 +567,24 @@ class GoogleDriveService {
     let connectedAt = decoded.connectedAt || null;
     if (firmFolderId) {
       const existing = await this.validateRootFolder({ drive, firm, rootFolderId: firmFolderId });
-      if (!existing.valid) {
+      if (existing.valid) {
+        verifiedFolderName = existing.folderName || null;
+      } else if (existing.code === 'STORAGE_AUTH_EXPIRED') {
         const error = new Error(existing.code);
         error.code = existing.code;
-        error.status = 409;
+        error.status = 401;
         throw error;
+      } else {
+        // When reconnecting or switching Drive accounts, provision a fresh firm root folder
+        firmFolderId = await this.createFolder(this.buildCanonicalRootName(firm), null, drive);
+        connectedAt = new Date().toISOString();
+        await this.upsertRootManifest({
+          drive,
+          rootFolderId: firmFolderId,
+          manifest: this.buildRootManifest({ firm, rootFolderId: firmFolderId, createdAt: connectedAt }),
+        });
+        verifiedFolderName = this.buildCanonicalRootName(firm);
       }
-      verifiedFolderName = existing.folderName || null;
     } else {
       firmFolderId = await this.createFolder(this.buildCanonicalRootName(firm), null, drive);
       connectedAt = new Date().toISOString();
@@ -639,38 +650,45 @@ class GoogleDriveService {
     const drive = google.drive({ version: 'v3', auth: oauthClient });
 
     let rootHealth = await this.validateRootFolder({ drive, firm, rootFolderId: effectiveRootFolderId });
-    if (!rootHealth.valid) {
+    let recoveryError = null;
+    if (!rootHealth.valid && rootHealth.code !== 'STORAGE_AUTH_EXPIRED') {
       try {
         const recovery = await this.recoverRootFolder({ firmId });
         if (recovery?.success) {
           rootHealth = { valid: true, folderName: recovery.rootFolderName };
         }
-      } catch (_recErr) {
-        // preserve failure reporting below
+      } catch (recErr) {
+        recoveryError = recErr?.code || recErr?.message || 'STORAGE_RECOVERY_FAILED';
       }
     }
 
     let externalFilesAccessible = 0;
+    let boundaryListSucceeded = false;
     try {
       const listRes = await drive.files.list({
-        q: `'root' in parents and trashed = false`,
+        q: `'${effectiveRootFolderId}' in parents and trashed = false`,
         pageSize: 10,
         fields: 'files(id,name)',
         supportsAllDrives: false,
       });
       const files = listRes?.data?.files || [];
       externalFilesAccessible = files.filter((f) => f.id !== effectiveRootFolderId).length;
+      boundaryListSucceeded = true;
     } catch (_err) {
-      externalFilesAccessible = 0;
+      externalFilesAccessible = null;
+      boundaryListSucceeded = false;
     }
 
     const rawProof = `${firmId}:${effectiveRootFolderId}:drive.file:${rootHealth.valid ? 'VALID_ROOT' : 'INVALID_ROOT'}:${Date.now()}`;
     const proofHash = crypto.createHash('sha256').update(rawProof).digest('hex');
+    const resolvedRootHealthCode = rootHealth.valid ? null : (rootHealth.code || recoveryError || 'ROOT_ATTENTION_REQUIRED');
 
     return {
       verified: Boolean(rootHealth.valid),
       provider: 'google_drive',
       status: rootHealth.valid ? 'CRYPTOGRAPHICALLY_CONFINED' : 'ROOT_ATTENTION_REQUIRED',
+      rootHealthCode: resolvedRootHealthCode,
+      recoveryError,
       scope: 'https://www.googleapis.com/auth/drive.file',
       scopeType: 'RESTRICTED_APP_SANDBOX',
       googleConsentBadge: {
@@ -684,14 +702,14 @@ class GoogleDriveService {
         externalFilesAccessible,
         personalFilesAccessible: 0,
         preExistingFoldersAccessible: 0,
-        confinedToAppRoot: true,
+        confinedToAppRoot: Boolean(rootHealth.valid && boundaryListSucceeded),
         rootFolderId: effectiveRootFolderId,
         rootFolderName: rootHealth.folderName || this.buildCanonicalFirmFolderName(firm),
         rootManifestIntegrity: rootHealth.valid ? 'VERIFIED' : 'FAILED',
         cryptographicProofHash: `sha256:${proofHash}`,
         verifiedAt: new Date().toISOString(),
       },
-      guaranteeText: 'Google drive.file scope cryptographically restricts Docketra from viewing, reading, or indexing any pre-existing files, personal drives, or client folders outside /Docketra/.',
+      guaranteeText: 'Google drive.file scope cryptographically restricts DocketsHQ from viewing, reading, or indexing any pre-existing files, personal drives, or client folders outside the firm workspace root folder.',
     };
   }
 }

@@ -13,8 +13,8 @@ test('Compare Excel & WhatsApp route is properly configured in routes constants'
   const routesContent = fs.readFileSync(routesPath, 'utf8');
   assert.match(
     routesContent,
-    /COMPARE_EXCEL_WHATSAPP:\s*['"]\/compare\/docketra-vs-excel-whatsapp['"]/,
-    'ROUTES should contain COMPARE_EXCEL_WHATSAPP mapping to /compare/docketra-vs-excel-whatsapp',
+    /COMPARE_EXCEL_WHATSAPP:\s*['"]\/compare\/docketshq-vs-excel-whatsapp['"]/,
+    'ROUTES should contain COMPARE_EXCEL_WHATSAPP mapping to /compare/docketshq-vs-excel-whatsapp',
   );
 });
 
@@ -34,8 +34,8 @@ test('Compare Excel & WhatsApp page is registered in lazyPages and PublicRoutes'
   );
   assert.match(
     publicContent,
-    /path="\/compare\/docketra-vs-excel-whatsapp"/,
-    'PublicRoutes.jsx should declare /compare/docketra-vs-excel-whatsapp route',
+    /path="\/compare\/docketshq-vs-excel-whatsapp"/,
+    'PublicRoutes.jsx should declare /compare/docketshq-vs-excel-whatsapp route',
   );
 });
 

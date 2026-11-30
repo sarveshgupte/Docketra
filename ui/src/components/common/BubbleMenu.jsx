@@ -207,7 +207,7 @@ export default function BubbleMenu({
                 </Link>
                 <div className="my-1 border-t border-slate-100" />
                 <Link
-                  to="/compare/docketra-vs-excel-whatsapp"
+                  to="/compare/docketshq-vs-excel-whatsapp"
                   className="flex items-center gap-2 rounded-xs px-2 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
                 >
                   <span className="h-1.5 w-1.5 rounded-xs bg-slate-400 shrink-0" />
@@ -369,7 +369,7 @@ export default function BubbleMenu({
                   </div>
                 </Link>
                 <Link
-                  to="/compare/docketra-vs-excel-whatsapp"
+                  to="/compare/docketshq-vs-excel-whatsapp"
                   className="flex items-center gap-2 rounded-xs px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
                   onClick={handleClose}
                 >

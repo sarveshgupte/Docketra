@@ -11,7 +11,7 @@ export const normalizeOnboardingRole = (value) => {
 
 const BASE_INTRO = {
   whatIsDocketra:
-    'Docketra is your firm operating system for client work, internal workflows, and compliance execution. It connects clients, dockets, workbaskets, QC handoffs, audit history, and document flows in one place.',
+    'DocketsHQ is your firm operating system for client work, internal workflows, and compliance execution. It connects clients, dockets, workbaskets, QC handoffs, audit history, and document flows in one place.',
 };
 
 export const ROLE_ONBOARDING_CONTENT = {
@@ -36,7 +36,7 @@ export const ROLE_ONBOARDING_CONTENT = {
   },
   primary_admin: {
     roleLabel: 'Primary Admin',
-    roleSummary: 'You own firm setup, hierarchy, and operational reliability for everyone using Docketra.',
+    roleSummary: 'You own firm setup, hierarchy, and operational reliability for everyone using DocketsHQ.',
     canDo: [
       'Configure firm foundation: clients, categories, sub-categories, workbaskets, and team hierarchy.',
       'Enable BYOS and BYOAI controls when your firm requires external storage/AI integrations.',

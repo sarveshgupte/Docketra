@@ -182,7 +182,7 @@ const initiateSignup = async ({
   const otpHash = await bcrypt.hash(otp, SALT_ROUNDS);
 
   const otpExpiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
-  await SignupSession.create({
+  await SignupSession.create([{
     name: name.trim(),
     email: normalizedEmail,
     firmName: firmName.trim(),
@@ -199,7 +199,7 @@ const initiateSignup = async ({
     isVerified: false,
     consumedAt: null,
     legalConsent: legalConsent || null,
-  }, { session });
+  }], session ? { session } : undefined);
 
   // OTP delivery is auth-critical: fail fast when email cannot be dispatched.
   const initialOtpResult = await emailService.sendSignupOtpEmail({
@@ -312,7 +312,7 @@ const verifyOtp = async ({ email, otp, session = null, req = null }) => {
 
     // Welcome credentials are onboarding-critical; send immediately so users
     // receive login details right after successful OTP verification.
-    await sendSignupWelcomeEmail({
+    const welcomeEmailResult = await sendSignupWelcomeEmail({
       name: record.name,
       email: normalizedEmail,
       xid: tenant.xid,
@@ -347,10 +347,13 @@ const verifyOtp = async ({ email, otp, session = null, req = null }) => {
       success: true,
       message: 'Signup successful',
       token,
+      userId: tenant.userId,
       xid: tenant.xid,
       firmSlug: tenant.firmSlug,
       firmUrl: tenant.firmUrl,
-      redirectPath: `/${tenant.firmSlug}/login`,
+      redirectPath: `/app/firm/${tenant.firmSlug}/setup`,
+      welcomeEmailSent: Boolean(welcomeEmailResult?.success),
+      welcomeEmailError: welcomeEmailResult?.success ? null : (welcomeEmailResult?.error || null),
     };
   } catch (error) {
     log.error('SIGNUP_FAILED', { req, email: normalizedEmail, reason: 'VERIFY_OTP_ERROR', error: error.message });
@@ -471,14 +474,14 @@ const generateFirmId = async (session) => {
  * @param {string} firmSlug
  * @returns {string} firmUrl
  */
-const buildFirmUrl = (firmSlug, req = null) => {
+const buildFirmUrl = (firmSlug, req = null, preferredOrigin = null) => {
   const appRootDomain = String(process.env.APP_ROOT_DOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   if (appRootDomain) {
     return `https://${firmSlug}.${appRootDomain}/login`;
   }
 
   const requestOrigin = resolveAllowedFrontendOrigin(
-    req?.headers?.origin || req?.headers?.referer || req?.query?.returnTo
+    preferredOrigin || req?.headers?.origin || req?.headers?.referer || req?.query?.returnTo
   );
   const defaultOrigin = process.env.NODE_ENV === 'production' ? 'https://docketshq.com' : 'http://localhost:3000';
   const frontendUrl = requestOrigin || String(process.env.FRONTEND_URL || defaultOrigin).trim();
@@ -500,8 +503,9 @@ const sendSignupWelcomeEmail = async ({
   firmSlug,
   authProvider = 'password',
   req = null,
+  returnOrigin = null,
 }) => {
-  const workspaceUrl = buildFirmUrl(firmSlug, req);
+  const workspaceUrl = buildFirmUrl(firmSlug, req, returnOrigin);
   const sendPayload = {
     name,
     email,

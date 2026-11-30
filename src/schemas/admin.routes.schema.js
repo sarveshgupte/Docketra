@@ -70,6 +70,7 @@ const cmsIntakeSettingsBody = z.object({
 
 const firmSettingsBody = z.object({
   firm: z.object({
+    practiceType: z.string().trim().min(1).max(120).optional(),
     slaDefaultDays: z.coerce.number().int().min(1).max(365).optional(),
     slaWorkingDays: z.array(z.coerce.number().int().min(1).max(7)).min(1).max(7).optional(),
     slaHolidayDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(500).optional(),

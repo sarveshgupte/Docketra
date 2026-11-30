@@ -9,12 +9,17 @@ export function StorageOAuthSuccessPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const returnTo = params.get('returnTo');
+    if (returnTo && returnTo.startsWith('/app/')) {
+      navigate(returnTo, { replace: true });
+      return;
+    }
     const firmSlug = user?.firmSlug || localStorage.getItem('firmSlug');
     if (firmSlug) {
       navigate(`/app/firm/${encodeURIComponent(firmSlug)}/storage-settings?${params.toString()}`, { replace: true });
       return;
     }
-    navigate('/app/dashboard', { replace: true });
+    navigate('/find-workspace', { replace: true });
   }, [location.search, navigate, user?.firmSlug]);
 
   return (
