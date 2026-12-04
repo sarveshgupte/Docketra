@@ -15,8 +15,8 @@
 ```bash
 PROJECT_ID="<gcp-project>"
 REGION="us-central1"
-SERVICE_NAME="docketra-api"
-IMAGE_URI="gcr.io/${PROJECT_ID}/docketra-api:$(git rev-parse --short HEAD)"
+SERVICE_NAME="docketshq-api"
+IMAGE_URI="us-central1-docker.pkg.dev/${PROJECT_ID}/docketshq/docketshq-api:$(git rev-parse --short HEAD)"
 
 gcloud builds submit --project "$PROJECT_ID" --tag "$IMAGE_URI" .
 

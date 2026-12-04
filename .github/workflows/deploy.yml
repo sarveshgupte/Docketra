@@ -29,7 +29,7 @@ jobs:
           cd ui
           npm ci
           npx playwright install chromium
-          VITE_API_BASE_URL="https://api.docketra.in/api" \
+          VITE_API_BASE_URL="https://api.docketshq.com/api" \
           VITE_GOOGLE_CLIENT_ID="1078507569854-c24hg50jkar8p68ooumkdebr3qtrcoe5.apps.googleusercontent.com" \
           VITE_SUPPORT_EMAIL="sarveshgupte@gmail.com" \
           VITE_TURNSTILE_SITE_KEY="0x4AAAAAADUM0lvwvSX_G56o" \
@@ -63,9 +63,9 @@ jobs:
 
       - name: Build and Deploy Backend to Cloud Run
         run: |
-          IMAGE_URI="gcr.io/docketra-prod/docketra-api:${{ github.sha }}"
+          IMAGE_URI="us-central1-docker.pkg.dev/docketra-prod/docketshq/docketshq-api:${{ github.sha }}"
           gcloud builds submit --project docketra-prod --tag "$IMAGE_URI" --suppress-logs .
-          gcloud run deploy docketra-api \
+          gcloud run deploy docketshq-api \
             --project docketra-prod \
             --region us-central1 \
             --image "$IMAGE_URI" \

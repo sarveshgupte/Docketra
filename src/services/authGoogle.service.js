@@ -34,7 +34,7 @@ const getGoogleOAuthClient = (env = {}) => {
 const signGoogleState = (payload) => {
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
-    .createHmac('sha256', process.env.JWT_SECRET || 'docketra-google-auth')
+    .createHmac('sha256', process.env.JWT_SECRET || 'docketshq-google-auth')
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
@@ -51,7 +51,7 @@ const parseGoogleState = (rawState) => {
   }
 
   const expectedSig = crypto
-    .createHmac('sha256', process.env.JWT_SECRET || 'docketra-google-auth')
+    .createHmac('sha256', process.env.JWT_SECRET || 'docketshq-google-auth')
     .update(encodedPayload)
     .digest('base64url');
 
@@ -104,10 +104,6 @@ const KNOWN_FRONTEND_HOSTS = [
   'docketshq-prod.firebaseapp.com',
   'docketra-cug.web.app',
   'docketra-cug.firebaseapp.com',
-  'cug.docketra.in',
-  'docketra.in',
-  'www.docketra.in',
-  'app.docketra.in',
   'docketra-prod.web.app',
   'docketra-prod.firebaseapp.com',
 ];
@@ -115,10 +111,8 @@ const KNOWN_FRONTEND_HOSTS = [
 const KNOWN_BACKEND_HOSTS = [
   'api.docketshq.com',
   'cug-api.docketshq.com',
-  'docketra-api-cug-1078507569854.us-central1.run.app',
-  'docketra-api-1078507569854.us-central1.run.app',
-  'api.docketra.in',
-  'cug-api.docketra.in',
+  'docketshq-api-cug-1078507569854.us-central1.run.app',
+  'docketshq-api-1078507569854.us-central1.run.app',
 ];
 
 const isLocalhost = (hostname) => (
@@ -176,11 +170,10 @@ const getTargetBackendForOrigin = (frontendOrigin) => {
   const lower = frontendOrigin.toLowerCase();
   if (
     lower.includes('docketra-cug')
-    || lower.includes('cug.docketra.in')
     || lower.includes('docketshq-cug')
     || lower.includes('cug.docketshq.com')
   ) {
-    return 'https://docketra-api-cug-1078507569854.us-central1.run.app';
+    return 'https://docketshq-api-cug-1078507569854.us-central1.run.app';
   }
   return null;
 };

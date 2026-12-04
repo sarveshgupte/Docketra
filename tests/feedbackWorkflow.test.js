@@ -170,7 +170,7 @@ async function runTests() {
       firm: mockFirm1,
       type: 'BUG',
       message: 'Unable to upload attachment on Docket #DOCKET-20261124-00001. Throws timeout error.',
-      pageUrl: 'https://app.docketra.in/apex-legal/dockets/DOCKET-20261124-00001',
+      pageUrl: 'https://app.docketshq.com/apex-legal/dockets/DOCKET-20261124-00001',
       screenshot: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD...',
     });
 
@@ -198,7 +198,7 @@ async function runTests() {
       user: mockUser2,
       type: 'FEEDBACK',
       message: 'Would love an option to bulk export monthly compliance filings to Excel directly.',
-      pageUrl: 'https://app.docketra.in/mehta-ca/reports',
+      pageUrl: 'https://app.docketshq.com/mehta-ca/reports',
     });
 
     assert.strictEqual(feedbackResult.type, 'FEEDBACK');
@@ -261,7 +261,7 @@ async function runTests() {
 
     const responder = {
       xID: 'X000001',
-      email: 'superadmin@docketra.in',
+      email: 'superadmin@docketshq.com',
     };
 
     const replyResponse = await feedbackService.replyToFeedback({
@@ -273,7 +273,7 @@ async function runTests() {
     assert.strictEqual(replyResponse.success, true);
     assert.strictEqual(replyResponse.feedback.status, 'RESOLVED');
     assert.strictEqual(replyResponse.feedback.respondedBy, 'X000001');
-    assert.strictEqual(replyResponse.feedback.respondedByEmail, 'superadmin@docketra.in');
+    assert.strictEqual(replyResponse.feedback.respondedByEmail, 'superadmin@docketshq.com');
     assert.ok(replyResponse.feedback.respondedAt instanceof Date);
 
     // Verify email was dispatched to Priya Sharma

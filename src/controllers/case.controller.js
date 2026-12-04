@@ -1333,7 +1333,7 @@ const sendEmailToClient = async (req, res) => {
     // Format unique email signature
     const { generateDocketEmailSignature } = require('../services/docketWorkflow.service');
     const signature = generateDocketEmailSignature(caseData.caseInternalId);
-    const inboundDomain = process.env.INBOUND_EMAIL_DOMAIN || 'docketra.in';
+    const inboundDomain = process.env.INBOUND_EMAIL_DOMAIN || 'docketshq.com';
     const uniqueEmail = `docket-${caseData.caseInternalId}-${signature}@${inboundDomain}`;
 
     const firmName = req.user?.firmName || req.user?.firm?.name || 'Our Firm';

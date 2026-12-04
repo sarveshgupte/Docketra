@@ -40,14 +40,14 @@ CloudMailin must be configured to deliver webhooks in **JSON (Normalized)** form
 ```json
 {
   "envelope": {
-    "to": "docket-CO202603080001-f64a76@mail.docketra.in",
+    "to": "docket-CO202603080001-f64a76@mail.docketshq.com",
     "from": "client@company.com",
     "helo_domain": "mail.company.com",
     "remote_ip": "1.2.3.4"
   },
   "headers": {
     "from": "Test Client <client@company.com>",
-    "to": "docket-CO202603080001-f64a76@mail.docketra.in",
+    "to": "docket-CO202603080001-f64a76@mail.docketshq.com",
     "subject": "Re: Document Request",
     "date": "Thu, 02 Jul 2026 10:45:00 +0000",
     "message_id": "<msg-id@company.com>"
@@ -73,7 +73,7 @@ CloudMailin must be configured to deliver webhooks in **JSON (Normalized)** form
 
 ```env
 # 1. Active inbound domain where emails are received
-INBOUND_EMAIL_DOMAIN=mail.docketra.in
+INBOUND_EMAIL_DOMAIN=mail.docketshq.com
 
 # 2. Secret key used for cryptographic HMAC token checks
 SYSTEM_HASH_SECRET=<required-inbound-email-hash-secret>

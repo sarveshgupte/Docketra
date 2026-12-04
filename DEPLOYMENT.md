@@ -14,7 +14,7 @@ Docketra uses a split-runtime architecture optimized for serverless scalability:
    
 2. **Backend API**:
    - Node.js Express application running inside a Docker container.
-   - Deployed on **Google Cloud Run** (`docketra-api` in region `us-central1`) as a managed service, scaling automatically based on traffic.
+   - Deployed on **Google Cloud Run** (`docketshq-api` in region `us-central1`) as a managed service, scaling automatically based on traffic.
 
 3. **Background Jobs / Tasks**:
    - Executed as serverless tasks using the Cloud Run jobs runner (`src/jobs/cloudRunJob.runner.js`).
@@ -41,7 +41,7 @@ Docketra uses a split-runtime architecture optimized for serverless scalability:
 
 ### Frontend Build-time Variables (Vite)
 These are injected during compilation of the UI assets:
-- `VITE_API_BASE_URL`: Public API URL endpoint (e.g., `https://api.docketra.in/api`).
+- `VITE_API_BASE_URL`: Public API URL endpoint (e.g., `https://api.docketshq.com/api`).
 - `VITE_GOOGLE_CLIENT_ID`: Google OAuth client ID for sign-in.
 - `VITE_SUPPORT_EMAIL`: Support contact email.
 - `VITE_TURNSTILE_SITE_KEY`: Cloudflare Turnstile key for bot protection (if enabled).
@@ -57,11 +57,11 @@ Configured in the Google Cloud Run Service/Job environment settings:
 - `STORAGE_TOKEN_SECRET`: Key for OAuth tokens encryption.
 - `MASTER_ENCRYPTION_KEY`: Data encryption key.
 - `API_PUBLIC_ORIGIN`: Public domain URL of the Cloud Run API service.
-- `FRONTEND_URL`: URL of the primary frontend application (e.g., `https://docketra.in`).
-- `FRONTEND_ORIGINS`: Comma-separated allowed CORS origins (e.g., `https://docketra.in,https://www.docketra.in`).
+- `FRONTEND_URL`: URL of the primary frontend application (e.g., `https://docketshq.com`).
+- `FRONTEND_ORIGINS`: Comma-separated allowed CORS origins (e.g., `https://docketshq.com,https://www.docketshq.com`).
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: Credentials for Google Drive / Authentication.
-- `GOOGLE_AUTH_REDIRECT_URI`: OAuth callback for sign-in (e.g., `https://api.docketra.in/api/auth/google/callback`).
-- `GOOGLE_OAUTH_REDIRECT_URI`: OAuth callback for storage integration (e.g., `https://api.docketra.in/api/storage/google/callback`).
+- `GOOGLE_AUTH_REDIRECT_URI`: OAuth callback for sign-in (e.g., `https://api.docketshq.com/api/auth/google/callback`).
+- `GOOGLE_OAUTH_REDIRECT_URI`: OAuth callback for storage integration (e.g., `https://api.docketshq.com/api/storage/google/callback`).
 - `SUPERADMIN_EMAIL` / `SUPERADMIN_PASSWORD_HASH` / `SUPERADMIN_XID` / `SUPERADMIN_OBJECT_ID`: Core Super Admin bootstrap credentials.
 
 ---
@@ -78,7 +78,7 @@ If you need to deploy changes manually from your workstation:
    ```
 2. Build the project using production environment variables:
    ```bash
-   VITE_API_BASE_URL="https://api.docketra.in/api" \
+   VITE_API_BASE_URL="https://api.docketshq.com/api" \
    VITE_GOOGLE_CLIENT_ID="1078507569854-c24hg50jkar8p68ooumkdebr3qtrcoe5.apps.googleusercontent.com" \
    VITE_SUPPORT_EMAIL="sarveshgupte@gmail.com" \
    VITE_TURNSTILE_SITE_KEY="0x4AAAAAADUM0lvwvSX_G56o" \
@@ -93,14 +93,14 @@ If you need to deploy changes manually from your workstation:
 ### Step B: Build & Deploy Backend (Google Cloud Run)
 1. Build the Docker container image remotely on GCP Cloud Build:
    ```bash
-   gcloud builds submit --project docketra-prod --tag gcr.io/docketra-prod/docketra-api:latest .
+   gcloud builds submit --project docketra-prod --tag us-central1-docker.pkg.dev/docketra-prod/docketshq/docketshq-api:latest .
    ```
 2. Deploy the container image to Google Cloud Run (preserving env variables already configured on the service):
    ```bash
-   gcloud run deploy docketra-api \
+   gcloud run deploy docketshq-api \
      --project docketra-prod \
      --region us-central1 \
-     --image gcr.io/docketra-prod/docketra-api:latest \
+     --image us-central1-docker.pkg.dev/docketra-prod/docketshq/docketshq-api:latest \
      --platform managed \
      --allow-unauthenticated
    ```
@@ -118,7 +118,7 @@ Every push to the `main` branch automatically:
 3. Deploys UI assets to Firebase Hosting using `FirebaseExtended/action-hosting-deploy`.
 4. Authenticates to GCP using service account credentials.
 5. Submits the code to Cloud Build to build the container image.
-6. Deploys the new container image to the `docketra-api` Cloud Run service.
+6. Deploys the new container image to the `docketshq-api` Cloud Run service.
 
 ### Required Repository Secrets
 To run the automated deployment pipeline, configure the following secrets in your GitHub Repository settings (`Settings -> Secrets and variables -> Actions`):
@@ -155,8 +155,8 @@ To automate these jobs:
 ## 7) Post-Deployment Verification Checklist
 
 After deploying updates, verify these operations:
-- [ ] **Frontend**: Access `https://docketra.in` and ensure the page loads with modern layout.
-- [ ] **Backend Health**: Verify `https://api.docketra.in/health` returns `{"status":"UP"}` (or similar JSON).
+- [ ] **Frontend**: Access `https://docketshq.com` and ensure the page loads with modern layout.
+- [ ] **Backend Health**: Verify `https://api.docketshq.com/health` returns `{"status":"UP"}` (or similar JSON).
 - [ ] **Database Connection**: Confirm you can log in as a superadmin or tenant user.
 - [ ] **CORS Settings**: Check that frontend requests do not throw console errors related to Cross-Origin Resource Sharing.
 - [ ] **File Storage**: Test a file upload to verify the active storage driver (e.g. Google Drive integration) successfully uploads, indexes, and downloads items.

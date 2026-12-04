@@ -55,12 +55,12 @@ assert.strictEqual(validStartQuery.frontendUrl, 'https://docketra-cug.web.app', 
 // Verify peekGoogleStateRouting enforces allowlist for unverified routing hints
 const routingState = signGoogleState({
   returnOrigin: 'https://docketra-cug.web.app',
-  targetBackendUrl: 'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  targetBackendUrl: 'https://docketshq-api-cug-1078507569854.us-central1.run.app',
   issuedAt: Date.now(),
 });
 assert.deepStrictEqual(peekGoogleStateRouting(routingState), {
   returnOrigin: 'https://docketra-cug.web.app',
-  targetBackendUrl: 'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  targetBackendUrl: 'https://docketshq-api-cug-1078507569854.us-central1.run.app',
 });
 const evilRoutingState = signGoogleState({
   returnOrigin: 'https://evil.example.com',

@@ -1,13 +1,13 @@
 {
   "envelope": {
-    "to": "docket-CO202603080001-TOKEN_PLACEHOLDER@mail.docketra.in",
+    "to": "docket-CO202603080001-TOKEN_PLACEHOLDER@mail.docketshq.com",
     "from": "client@company.com",
     "helo_domain": "mail.company.com",
     "remote_ip": "127.0.0.1"
   },
   "headers": {
     "from": "Test Client <client@company.com>",
-    "to": "docket-CO202603080001-TOKEN_PLACEHOLDER@mail.docketra.in",
+    "to": "docket-CO202603080001-TOKEN_PLACEHOLDER@mail.docketshq.com",
     "subject": "Fwd: Verification document",
     "date": "Thu, 02 Jul 2026 10:49:00 +0000",
     "message_id": "<fwd-msg-id@company.com>"

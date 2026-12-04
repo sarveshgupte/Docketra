@@ -156,7 +156,7 @@ async function generate() {
       <span class="pill">Chartered Accountants</span>
       <span class="pill">Corporate Legal Teams</span>
     </div>
-    <div class="domain">docketra.in</div>
+    <div class="domain">docketshq.com</div>
   </div>
 </body>
 </html>`;

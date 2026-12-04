@@ -30,7 +30,7 @@ const msg = buildWhatsAppDocumentRequestMessage({
   clientName: 'Tata Motors Limited',
   docketTitle: 'Tax Audit Form 3CD',
   docketNumber: 'DOCK-2026-001',
-  uploadLink: 'https://docketra.in/upload/sample-token',
+  uploadLink: 'https://docketshq.com/upload/sample-token',
   validity: '7d',
   pin: '4821',
   firmName: 'Kapadia & Associates',
@@ -38,7 +38,7 @@ const msg = buildWhatsAppDocumentRequestMessage({
 
 assert.ok(msg.includes('Namaste Tata Motors Limited,'), 'Message should include respectful greeting with client name');
 assert.ok(msg.includes('Tax Audit Form 3CD'), 'Message should include docket title');
-assert.ok(msg.includes('https://docketra.in/upload/sample-token'), 'Message should include secure upload link');
+assert.ok(msg.includes('https://docketshq.com/upload/sample-token'), 'Message should include secure upload link');
 assert.ok(msg.includes('7 Days'), 'Message should state 7 Days validity');
 assert.ok(msg.includes('Verification PIN: 4821'), 'Message should include verification PIN when provided');
 assert.ok(msg.includes('Kapadia & Associates'), 'Message should conclude with firm name');

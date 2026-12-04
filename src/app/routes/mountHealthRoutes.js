@@ -2,7 +2,7 @@ const mountHealthRoutes = (app, { healthRoutes, apiHealth, metricsService, allow
   app.get('/health', (req, res) => {
     res.json({
       status: 'ok',
-      service: 'docketra-api',
+      service: 'docketshq-api',
       timestamp: new Date().toISOString(),
     });
   });

@@ -3,10 +3,11 @@ set -euo pipefail
 
 : "${PROJECT_ID:?Set PROJECT_ID}"
 : "${REGION:=us-central1}"
-: "${SERVICE_NAME:=docketra-api}"
-: "${IMAGE_NAME:=docketra-api}"
+: "${SERVICE_NAME:=docketshq-api}"
+: "${IMAGE_NAME:=docketshq-api}"
+: "${REPO_NAME:=docketshq}"
 
-IMAGE_URI="gcr.io/${PROJECT_ID}/${IMAGE_NAME}:$(git rev-parse --short HEAD)"
+IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/${IMAGE_NAME}:$(git rev-parse --short HEAD)"
 
 gcloud builds submit --project "${PROJECT_ID}" --tag "${IMAGE_URI}" .
 

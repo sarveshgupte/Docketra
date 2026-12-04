@@ -317,7 +317,7 @@ async function processIncomingMediaItem(item, options = {}) {
     caseId: targetCase.caseId || targetCase.caseNumber,
     firmId: client.firmId,
     text: `[WhatsApp Auto-Ingestion] Received file "${mediaData.filename}" from ${contactName || client.name} (${senderPhone}). Saved to docket.`,
-    createdBy: 'system@docketra.in',
+    createdBy: 'system@docketshq.com',
     createdByName: 'Docketra WhatsApp Bridge',
   });
 

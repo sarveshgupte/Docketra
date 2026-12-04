@@ -150,8 +150,8 @@ Line:        23
 ## Deployment notes
 
 - Production deploy targets GCP services via GitHub Actions (`.github/workflows/deploy.yml`):
-  - **Backend API**: Google Cloud Run (`docketra-api` in `docketra-prod`) built with Google Cloud Build.
-  - **Frontend SPA**: Firebase Hosting (`docketra-prod` serving `docketra.in`).
+  - **Backend API**: Google Cloud Run (`docketshq-api` in `docketra-prod`) built with Google Cloud Build.
+  - **Frontend SPA**: Firebase Hosting (`docketra-prod` serving `docketshq.com`).
 - Build runs after deterministic dependency install (`npm run ci:install`), then executes `npm run build`.
 - Ensure production secrets are set explicitly in Google Secret Manager and GitHub Actions secrets.
 - Run env validation and release gate checks before deployment.

@@ -51,7 +51,7 @@ async function run() {
       html: '<p>Please send documents.</p>',
       text: 'Please send documents.',
       replyTo: {
-        email: 'docket-case-abc123@docketra.in',
+        email: 'docket-case-abc123@docketshq.com',
         name: 'Admin User (via Docketra)',
       },
     });
@@ -64,7 +64,7 @@ async function run() {
     assert.deepStrictEqual(payload.sender, { name: 'Docketra', email: 'sender@example.com' });
     assert.deepStrictEqual(payload.to, [{ email: 'client@example.com' }]);
     assert.deepStrictEqual(payload.replyTo, {
-      email: 'docket-case-abc123@docketra.in',
+      email: 'docket-case-abc123@docketshq.com',
       name: 'Admin User (via Docketra)',
     });
 

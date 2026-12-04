@@ -159,7 +159,7 @@ async function runTests() {
     const legacyReq = {
       body: {
         from: `client-1@company.com`,
-        to: `docket-${tc1.docket.caseInternalId}-${signature1}@docketra.in`,
+        to: `docket-${tc1.docket.caseInternalId}-${signature1}@docketshq.com`,
         subject: 'Legacy format email subject',
         text: 'Hello, this is a legacy format text body.'
       }
@@ -369,7 +369,7 @@ async function runTests() {
     gmailPayload.envelope.from = 'client-16@company.com';
     gmailPayload.headers.from = 'Test Client <client-16@company.com>';
     // Angle bracket formatted recipient email
-    gmailPayload.headers.to = `"Agent Name via Docketra" <docket-${tc16.docket.caseInternalId}-${signature16}@mail.docketra.in>`;
+    gmailPayload.headers.to = `"Agent Name via Docketra" <docket-${tc16.docket.caseInternalId}-${signature16}@mail.docketshq.com>`;
 
     await handleInboundEmail({ body: gmailPayload }, mockRes);
     assert.strictEqual(resStatus, 200, 'Gmail reply formatting should succeed');

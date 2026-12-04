@@ -18,7 +18,7 @@ sequenceDiagram
     participant Drive as Google Drive Storage
 
     Assignee->>Backend: Request Documents / Send Message
-    Backend->>Backend: Generate Reply-To: docket-<caseNumber>-<signature>@mail.docketra.in
+    Backend->>Backend: Generate Reply-To: docket-<caseNumber>-<signature>@mail.docketshq.com
     Backend->>Brevo: Send Outbound Email (sets Message-ID)
     Brevo->>Client: Deliver Email to Client Inbox
 
@@ -51,7 +51,7 @@ sequenceDiagram
 When an assignee requests documents from a client:
 1. An outbound email is dispatched via **Brevo**.
 2. A custom, cryptographically secure `Reply-To` address is injected:
-   `docket-<caseNumber>-<signature>@mail.docketra.in`
+   `docket-<caseNumber>-<signature>@mail.docketshq.com`
 3. The `<signature>` token is statefully calculated using:
    `HMAC-SHA256(caseInternalId, SYSTEM_HASH_SECRET)` truncated to 6 hex characters.
 4. The email headers are injected with a unique `Message-ID`.

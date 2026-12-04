@@ -465,7 +465,7 @@ export default function CharteredAccountantsSolutionPage() {
                 <span className="h-3 w-3 rounded-full bg-red-500/80" />
                 <span className="h-3 w-3 rounded-full bg-yellow-500/80" />
                 <span className="h-3 w-3 rounded-full bg-emerald-500/80" />
-                <span className="ml-2 font-mono text-[11px] text-slate-400">docketra.in/app/firm/khanna-and-associates-ca</span>
+                <span className="ml-2 font-mono text-[11px] text-slate-400">docketshq.com/app/firm/khanna-and-associates-ca</span>
               </div>
               <span className="rounded bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-400 border border-amber-500/20">
                 Live CA Firm Workspace

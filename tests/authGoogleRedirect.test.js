@@ -29,19 +29,24 @@ assert.strictEqual(
   'CUG firebaseapp origin should be allowed'
 );
 assert.strictEqual(
-  resolveAllowedFrontendOrigin('https://cug.docketra.in/login'),
-  'https://cug.docketra.in',
+  resolveAllowedFrontendOrigin('https://cug.docketshq.com/login'),
+  'https://cug.docketshq.com',
   'CUG custom domain should be allowed'
 );
 assert.strictEqual(
-  resolveAllowedFrontendOrigin('https://docketra.in/login'),
-  'https://docketra.in',
+  resolveAllowedFrontendOrigin('https://docketshq.com/login'),
+  'https://docketshq.com',
   'Main production origin should be allowed'
 );
 assert.strictEqual(
-  resolveAllowedFrontendOrigin('https://www.docketra.in'),
-  'https://www.docketra.in',
-  'www.docketra.in origin should be allowed'
+  resolveAllowedFrontendOrigin('https://www.docketshq.com'),
+  'https://www.docketshq.com',
+  'www.docketshq.com origin should be allowed'
+);
+assert.strictEqual(
+  resolveAllowedFrontendOrigin('https://docketra.in/login'),
+  null,
+  'Removed legacy docketra.in origin should be rejected'
 );
 
 // 2. Security: Open Redirect Prevention
@@ -56,7 +61,7 @@ assert.strictEqual(
   'Javascript URI must be rejected'
 );
 assert.strictEqual(
-  resolveAllowedFrontendOrigin('http://docketra.in'),
+  resolveAllowedFrontendOrigin('http://docketshq.com'),
   null,
   'Insecure HTTP for production host must be rejected'
 );
@@ -73,14 +78,19 @@ assert.strictEqual(
 
 // 3. Verify Allowed Backend Origins
 assert.strictEqual(
-  resolveAllowedBackendOrigin('https://docketra-api-cug-1078507569854.us-central1.run.app/api/auth/google/callback'),
-  'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  resolveAllowedBackendOrigin('https://docketshq-api-cug-1078507569854.us-central1.run.app/api/auth/google/callback'),
+  'https://docketshq-api-cug-1078507569854.us-central1.run.app',
   'CUG Cloud Run backend origin should be allowed'
 );
 assert.strictEqual(
-  resolveAllowedBackendOrigin('https://api.docketra.in/api/auth/google/callback'),
-  'https://api.docketra.in',
+  resolveAllowedBackendOrigin('https://api.docketshq.com/api/auth/google/callback'),
+  'https://api.docketshq.com',
   'Production API backend origin should be allowed'
+);
+assert.strictEqual(
+  resolveAllowedBackendOrigin('https://api.docketra.in/api/auth/google/callback'),
+  null,
+  'Removed legacy api.docketra.in backend origin must be rejected'
 );
 assert.strictEqual(
   resolveAllowedBackendOrigin('https://malicious-backend.example.com'),
@@ -91,16 +101,16 @@ assert.strictEqual(
 // 4. Target Backend mapping for CUG
 assert.strictEqual(
   getTargetBackendForOrigin('https://docketra-cug.web.app'),
-  'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  'https://docketshq-api-cug-1078507569854.us-central1.run.app',
   'CUG frontend origin should map to CUG Cloud Run backend'
 );
 assert.strictEqual(
-  getTargetBackendForOrigin('https://cug.docketra.in'),
-  'https://docketra-api-cug-1078507569854.us-central1.run.app',
-  'cug.docketra.in should map to CUG Cloud Run backend'
+  getTargetBackendForOrigin('https://cug.docketshq.com'),
+  'https://docketshq-api-cug-1078507569854.us-central1.run.app',
+  'cug.docketshq.com should map to CUG Cloud Run backend'
 );
 assert.strictEqual(
-  getTargetBackendForOrigin('https://docketra.in'),
+  getTargetBackendForOrigin('https://docketshq.com'),
   null,
   'Production origin should not map to CUG backend'
 );
@@ -108,23 +118,23 @@ assert.strictEqual(
 // 5. Backend Origin from Request
 const mockCugReq = {
   protocol: 'https',
-  get: (h) => (h === 'host' ? 'docketra-api-cug-1078507569854.us-central1.run.app' : null),
-  headers: { host: 'docketra-api-cug-1078507569854.us-central1.run.app' },
+  get: (h) => (h === 'host' ? 'docketshq-api-cug-1078507569854.us-central1.run.app' : null),
+  headers: { host: 'docketshq-api-cug-1078507569854.us-central1.run.app' },
 };
 assert.strictEqual(
   getBackendOriginFromReq(mockCugReq),
-  'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  'https://docketshq-api-cug-1078507569854.us-central1.run.app',
   'getBackendOriginFromReq should extract valid backend origin from req'
 );
 
 const mockProdReq = {
   protocol: 'https',
-  get: (h) => (h === 'host' ? 'api.docketra.in' : null),
-  headers: { host: 'api.docketra.in' },
+  get: (h) => (h === 'host' ? 'api.docketshq.com' : null),
+  headers: { host: 'api.docketshq.com' },
 };
 assert.strictEqual(
   getBackendOriginFromReq(mockProdReq),
-  'https://api.docketra.in',
+  'https://api.docketshq.com',
   'getBackendOriginFromReq should extract production backend origin'
 );
 
@@ -134,7 +144,7 @@ const payload = {
   intent: 'login',
   firmSlug: 'gupte-opc',
   returnOrigin: 'https://docketra-cug.web.app',
-  targetBackendUrl: 'https://docketra-api-cug-1078507569854.us-central1.run.app',
+  targetBackendUrl: 'https://docketshq-api-cug-1078507569854.us-central1.run.app',
   issuedAt: Date.now(),
 };
 
@@ -144,7 +154,7 @@ assert.ok(typeof signed === 'string' && signed.includes('.'), 'State must be sig
 const parsed = parseGoogleState(signed);
 assert.strictEqual(parsed.firmSlug, 'gupte-opc');
 assert.strictEqual(parsed.returnOrigin, 'https://docketra-cug.web.app');
-assert.strictEqual(parsed.targetBackendUrl, 'https://docketra-api-cug-1078507569854.us-central1.run.app');
+assert.strictEqual(parsed.targetBackendUrl, 'https://docketshq-api-cug-1078507569854.us-central1.run.app');
 
 // Tampered state fails verification
 const tampered = signed.slice(0, -4) + 'abcd';
@@ -153,7 +163,7 @@ assert.strictEqual(parseGoogleState(tampered), null, 'Tampered state must return
 // 7. Test startGoogleAuth and googleAuthCallback delegation end-to-end
 process.env.GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || 'test-client-id.apps.googleusercontent.com';
 process.env.GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || 'test-client-secret';
-process.env.GOOGLE_AUTH_REDIRECT_URI = process.env.GOOGLE_AUTH_REDIRECT_URI || 'https://api.docketra.in/api/auth/google/callback';
+process.env.GOOGLE_AUTH_REDIRECT_URI = process.env.GOOGLE_AUTH_REDIRECT_URI || 'https://api.docketshq.com/api/auth/google/callback';
 
 const { startGoogleAuth, googleAuthCallback } = require('../src/controllers/auth.controller');
 
@@ -167,8 +177,8 @@ const { startGoogleAuth, googleAuthCallback } = require('../src/controllers/auth
       returnTo: 'https://docketra-cug.web.app/gupte-opc/login',
     },
     protocol: 'https',
-    get: (h) => (h === 'host' ? 'docketra-api-cug-1078507569854.us-central1.run.app' : null),
-    headers: { host: 'docketra-api-cug-1078507569854.us-central1.run.app' },
+    get: (h) => (h === 'host' ? 'docketshq-api-cug-1078507569854.us-central1.run.app' : null),
+    headers: { host: 'docketshq-api-cug-1078507569854.us-central1.run.app' },
   };
   const cugStartRes = {
     redirect: (url) => { redirectedAuthUrl = url; },
@@ -184,11 +194,11 @@ const { startGoogleAuth, googleAuthCallback } = require('../src/controllers/auth
 
   const parsedState = parseGoogleState(rawState);
   assert.strictEqual(parsedState.returnOrigin, 'https://docketra-cug.web.app');
-  assert.strictEqual(parsedState.targetBackendUrl, 'https://docketra-api-cug-1078507569854.us-central1.run.app');
+  assert.strictEqual(parsedState.targetBackendUrl, 'https://docketshq-api-cug-1078507569854.us-central1.run.app');
   assert.strictEqual(parsedState.firmSlug, 'gupte-opc');
 
-  // Test callback delegation: when Google sends callback to api.docketra.in with CUG state,
-  // api.docketra.in must forward/delegate the callback to docketra-api-cug
+  // Test callback delegation: when Google sends callback to api.docketshq.com with CUG state,
+  // api.docketshq.com must forward/delegate the callback to docketshq-api-cug
   let delegatedCallbackUrl = null;
   const prodCallbackReq = {
     query: {
@@ -196,8 +206,8 @@ const { startGoogleAuth, googleAuthCallback } = require('../src/controllers/auth
       state: rawState,
     },
     protocol: 'https',
-    get: (h) => (h === 'host' ? 'api.docketra.in' : null),
-    headers: { host: 'api.docketra.in' },
+    get: (h) => (h === 'host' ? 'api.docketshq.com' : null),
+    headers: { host: 'api.docketshq.com' },
   };
   const prodCallbackRes = {
     redirect: (url) => { delegatedCallbackUrl = url; },
@@ -207,7 +217,7 @@ const { startGoogleAuth, googleAuthCallback } = require('../src/controllers/auth
   assert.ok(delegatedCallbackUrl, 'googleAuthCallback on prod must redirect to target backend');
 
   const delegatedUrlObj = new URL(delegatedCallbackUrl);
-  assert.strictEqual(delegatedUrlObj.origin, 'https://docketra-api-cug-1078507569854.us-central1.run.app');
+  assert.strictEqual(delegatedUrlObj.origin, 'https://docketshq-api-cug-1078507569854.us-central1.run.app');
   assert.strictEqual(delegatedUrlObj.pathname, '/api/auth/google/callback');
   assert.strictEqual(delegatedUrlObj.searchParams.get('code'), 'mock-auth-code-12345');
   assert.strictEqual(delegatedUrlObj.searchParams.get('state'), rawState);

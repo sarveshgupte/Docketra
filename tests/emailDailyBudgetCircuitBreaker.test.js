@@ -100,7 +100,7 @@ async function runTests() {
     console.log('--- Test 5: Integration with sendTransactionalEmail ---');
 
     process.env.BREVO_API_KEY = 'mock-key';
-    process.env.MAIL_FROM = 'Docketra <noreply@docketra.in>';
+    process.env.MAIL_FROM = 'DocketsHQ <noreply@docketshq.com>';
 
     // Because cap of 3 is reached, sendTransactionalEmail must throw EMAIL_DAILY_BUDGET_EXCEEDED
     await assert.rejects(

@@ -173,7 +173,7 @@ const replyToFeedback = async ({
   }
 
   const responderXID = String(responder?.xID || 'SUPERADMIN').trim().toUpperCase();
-  const responderEmail = responder?.email || 'support@docketra.in';
+  const responderEmail = responder?.email || 'support@docketshq.com';
 
   feedback.response = trimmedResponse;
   feedback.status = 'RESOLVED';

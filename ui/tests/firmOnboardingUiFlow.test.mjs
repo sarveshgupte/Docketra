@@ -132,12 +132,12 @@ assert.ok(
 
 // 5. Verify non-Google storage options are disabled on Live/main and enabled in CUG
 assert.equal(
-  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://api.docketra.in/api', VITE_ENABLE_ALT_STORAGE: 'false' }, hostname: 'app.docketshq.com' }),
+  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://api.docketshq.com/api', VITE_ENABLE_ALT_STORAGE: 'false' }, hostname: 'app.docketshq.com' }),
   false,
   'Live production env must restrict storage options to Google Drive only',
 );
 assert.equal(
-  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://api.docketra.in/api' }, hostname: 'docketra.in' }),
+  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://api.docketshq.com/api' }, hostname: 'docketshq.com' }),
   false,
   'Live domain without explicit flag must default to Google Drive only',
 );
@@ -152,7 +152,7 @@ assert.equal(
   'Explicit VITE_ENABLE_ALT_STORAGE=true should enable alternative storage options',
 );
 assert.equal(
-  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://docketra-api-cug-1078507569854.us-central1.run.app/api' }, hostname: 'docketra-cug.web.app' }),
+  isAlternativeStorageEnabled({ env: { VITE_API_BASE_URL: 'https://docketshq-api-cug-1078507569854.us-central1.run.app/api' }, hostname: 'docketra-cug.web.app' }),
   true,
   'CUG deployment environment should keep alternative storage options enabled',
 );

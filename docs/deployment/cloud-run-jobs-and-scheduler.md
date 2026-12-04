@@ -32,7 +32,7 @@ Reason: the current runner executes one `CLOUD_RUN_JOB_NAME` value per job execu
 
 ## Deploy a Cloud Run Job
 ```bash
-IMAGE_URI="gcr.io/<project>/docketra-api:<tag>"
+IMAGE_URI="us-central1-docker.pkg.dev/<project>/docketshq/docketshq-api:<tag>"
 
 # one deployed Cloud Run Job resource per task
 JOB_NAME=docketra-storage-health-check CLOUD_RUN_JOB_NAME=storage_health_check IMAGE_URI="$IMAGE_URI" ./scripts/deploy/gcloud-run-job.sh
@@ -65,9 +65,9 @@ Suggested schedule map:
 ## Worker service deployment (queue processors)
 Deploy a separate Cloud Run service from same image but command override:
 ```bash
-gcloud run deploy docketra-worker \
+gcloud run deploy docketshq-worker \
   --region us-central1 \
-  --image gcr.io/<project>/docketra-api:<tag> \
+  --image us-central1-docker.pkg.dev/<project>/docketshq/docketshq-api:<tag> \
   --command npm \
   --args run,start:worker \
   --no-allow-unauthenticated
