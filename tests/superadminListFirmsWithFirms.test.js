@@ -45,7 +45,10 @@ const AuthAudit = require('../src/models/AuthAudit.model');
       defaultClientId: firm1DefaultClientId,
       createdAt: new Date('2026-01-01'),
       plan: 'pilot',
-      maxUsers: 10,
+      maxUsers: null,
+      billingStatus: 'free_pioneer_1yr',
+      subscriptionStatus: 'active',
+      subscriptionExpiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
     },
     {
       _id: firm2Id,
@@ -160,12 +163,16 @@ const AuthAudit = require('../src/models/AuthAudit.model');
   assert.ok(f1, 'Firm 1 should be in data');
   assert.strictEqual(f1.name, 'Firm One CS');
   assert.strictEqual(f1.adminEmail, 'admin1@firmone.com');
+  assert.strictEqual(f1.maxUsers, null, 'Pioneer unlimited pilot firm must return maxUsers: null (not 10)');
+  assert.strictEqual(f1.isUnlimited, true, 'Pioneer unlimited pilot firm must report isUnlimited: true');
   assert.strictEqual(f1.clientCount, 5);
   assert.strictEqual(f1.userCount, 4);
 
   const f2 = jsonResult.data.find((f) => f.firmId === 'FIRM002');
   assert.ok(f2, 'Firm 2 should be in data');
   assert.strictEqual(f2.name, 'Firm Two CA');
+  assert.strictEqual(f2.maxUsers, 10, 'Explicit finite maxUsers must be preserved');
+  assert.strictEqual(f2.isUnlimited, false);
   assert.strictEqual(f2.adminEmail, 'admin2@firmtwo.com');
   assert.strictEqual(f2.clientCount, 3);
   assert.strictEqual(f2.userCount, 2);

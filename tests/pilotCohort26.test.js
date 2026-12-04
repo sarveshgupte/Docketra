@@ -11,7 +11,12 @@ process.env.SUPERADMIN_OBJECT_ID = process.env.SUPERADMIN_OBJECT_ID || '00000000
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(80);
 process.env.ENCRYPTION_PROVIDER = 'disabled';
 
-const { PIONEER_COHORT_CONFIG, isFirmPioneerCohort } = require('../src/constants/subscriptionPlans');
+const {
+  PIONEER_COHORT_CONFIG,
+  isFirmPioneerCohort,
+  isFirmUnlimitedPilot,
+  buildPilotSubscriptionFields,
+} = require('../src/constants/subscriptionPlans');
 
 console.log('Running pilotCohort26.test.js...');
 
@@ -41,6 +46,24 @@ assert.strictEqual(
   'Standard post-cohort pilot firm must not be classified as active cohort grant'
 );
 
+assert.strictEqual(
+  isFirmUnlimitedPilot({ plan: 'pilot', maxUsers: null, billingStatus: null, subscriptionExpiresAt: futureExpiry }),
+  true,
+  'Unexpired pilot firm with null maxUsers must be recognized as unlimited pilot'
+);
+assert.strictEqual(
+  isFirmUnlimitedPilot({ plan: 'pilot', maxUsers: null, billingStatus: null, subscriptionExpiresAt: pastExpiry }),
+  false,
+  'Expired pilot firm must not remain unlimited'
+);
+
+const provisionedFields = buildPilotSubscriptionFields();
+assert.strictEqual(provisionedFields.plan, 'pilot');
+assert.strictEqual(provisionedFields.maxUsers, null);
+assert.strictEqual(provisionedFields.subscriptionStatus, 'active');
+assert.strictEqual(provisionedFields.billingStatus, 'free_pioneer_1yr');
+assert.ok(provisionedFields.subscriptionExpiresAt instanceof Date && provisionedFields.subscriptionExpiresAt > new Date());
+
 // 2. Verify superadmin getPlatformStats milestone trigger (at 19, 20, and 26 firms) & unlimited metadata
 const originalLoad = Module._load;
 let mockedFirmCount = 19;
@@ -59,24 +82,37 @@ Module._load = function (request, parent, isMain) {
     };
   }
   if (request === '../models/Firm.model') {
+    const sortResult = () => {
+      const promise = Promise.resolve(mockedRows);
+      promise.lean = async () => mockedRows;
+      return promise;
+    };
     return {
       countDocuments: async () => mockedFirmCount,
       find: () => ({
         select: () => ({
-          sort: () => ({
-            lean: async () => mockedRows,
-          }),
+          sort: sortResult,
         }),
       }),
     };
   }
   if (request === '../models/Client.model') {
-    return { countDocuments: async () => 0 };
+    return {
+      countDocuments: async () => 0,
+      aggregate: async () => [],
+    };
   }
   if (request === '../models/User.model') {
     return {
       countDocuments: async () => 5,
       aggregate: async () => [{ _id: 'firm-1', count: 42 }],
+      find: () => ({
+        select: () => ({
+          sort: () => ({
+            lean: async () => [],
+          }),
+        }),
+      }),
     };
   }
   if (request === '../middleware/wrapWriteHandler') {
@@ -144,6 +180,36 @@ async function run() {
     assert.strictEqual(plansJson.data.firms[0].isUnlimited, true);
     assert.strictEqual(plansJson.data.firms[0].capacityStatus, 'unlimited');
     assert.strictEqual(plansJson.data.totals.overCapacity, 0, 'Unlimited cohort firm must never count as overCapacity');
+
+    // listFirms must preserve maxUsers: null & isUnlimited: true (and never coerce null to 10)
+    mockedRows = [
+      {
+        _id: '507f1f77bcf86cd799439011',
+        firmId: 'FIRM0050',
+        firmSlug: 'pilot-fifty',
+        name: 'Pilot Fifty',
+        status: 'active',
+        plan: 'pilot',
+        maxUsers: null,
+        subscriptionStatus: 'active',
+        billingStatus: 'free_pioneer_1yr',
+        subscriptionExpiresAt: futureExpiry,
+        createdAt: new Date(),
+      },
+    ];
+    let listFirmsJson = null;
+    const listFirmsRes = {
+      status: () => listFirmsRes,
+      json: (body) => { listFirmsJson = body; return listFirmsRes; },
+    };
+    await superadminController.listFirms({ user: { role: 'SUPERADMIN' } }, listFirmsRes);
+    assert.strictEqual(listFirmsJson.success, true);
+    assert.strictEqual(listFirmsJson.data[0].maxUsers, null, 'listFirms must preserve maxUsers: null');
+    assert.strictEqual(listFirmsJson.data[0].isUnlimited, true, 'listFirms must mark unlimited pilot firms');
+
+    // PATCH plan-capacity schema must accept null for unlimited capacity
+    const superadminSchemas = require('../src/schemas/superadmin.routes.schema');
+    assert.doesNotThrow(() => superadminSchemas['PATCH /firms/:firmId/plan-capacity'].body.parse({ maxUsers: null }));
 
     // Verify adminController.getFirmPlan returns null/unlimited limits and hides prices
     Module._load = function (request, parent, isMain) {

@@ -17,6 +17,7 @@ const { logAuditEvent } = require('../services/adminActionAudit.service');
 const log = require('../utils/log');
 const settingsAuditService = require('../services/settingsAudit.service');
 const onboardingAnalyticsService = require('../services/onboardingAnalytics.service');
+const { buildPilotSubscriptionFields } = require('../constants/subscriptionPlans');
 
 const resolveUserFirmScope = (req, res) => {
   if (normalizeRole(req.user?.role) === 'SUPER_ADMIN') return {};
@@ -522,6 +523,7 @@ const completeProfile = async (req, res) => {
         createdBy: user._id,
         storageProvider: 'docketra',
         source: 'SELF_SERVE',
+        ...buildPilotSubscriptionFields(),
         status: 'active',
         storage: { mode: 'docketra_managed', provider: null },
         bootstrapStatus: 'PENDING',

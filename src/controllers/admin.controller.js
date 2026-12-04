@@ -37,7 +37,7 @@ const { resolveFirmStorageState } = require('../services/storage/resolveFirmStor
 const { EVENTS: STRICT_STORAGE_EVENTS, logStrictStorageEvent } = require('../services/strictStorageAudit.service');
 const { sendOtp, verifyOtp } = require('../services/otp.service');
 const { collectFirmWeeklyAuditLogs, generateAuditCsv, sendWeeklyAuditDigestEmail } = require('../services/weeklyAuditDigest.service');
-const { PIONEER_COHORT_CONFIG, isFirmPioneerCohort } = require('../constants/subscriptionPlans');
+const { PIONEER_COHORT_CONFIG, isFirmGrantUnexpired, isFirmPioneerCohort, isFirmUnlimitedPilot } = require('../constants/subscriptionPlans');
 
 /**
  * Admin Controller for Admin Panel Operations
@@ -2188,13 +2188,16 @@ const getFirmPlan = async (req, res) => {
 
     const rawPlan = String(firm.plan || 'pilot').toLowerCase();
     const isEarlyPioneer = isFirmPioneerCohort(firm);
-    const isPilot = rawPlan === 'pilot' && !isEarlyPioneer;
-    const currentPlan = isEarlyPioneer ? PIONEER_COHORT_CONFIG.plan : (isPilot ? 'pilot' : rawPlan);
+    const isActiveUnlimitedPilot = isEarlyPioneer || isFirmUnlimitedPilot(firm) || (rawPlan === 'pilot' && isFirmGrantUnexpired(firm));
+    const isExpiredPilot = rawPlan === 'pilot' && !isActiveUnlimitedPilot;
+    const currentPlan = isActiveUnlimitedPilot ? PIONEER_COHORT_CONFIG.plan : (isExpiredPilot ? 'pilot' : rawPlan);
 
     let maxSeats = null;
     let maxClients = null;
-    if (isEarlyPioneer) {
-      maxSeats = PIONEER_COHORT_CONFIG.maxUsers; // null = Unlimited
+    if (isActiveUnlimitedPilot) {
+      maxSeats = (firm.maxUsers !== undefined && firm.maxUsers !== null && !isFirmUnlimitedPilot(firm))
+        ? Number(firm.maxUsers)
+        : PIONEER_COHORT_CONFIG.maxUsers; // null = Unlimited
       maxClients = null;
     } else if (currentPlan === 'growth') {
       maxSeats = firm.maxUsers ?? 12;
@@ -2213,12 +2216,12 @@ const getFirmPlan = async (req, res) => {
     const limits = {
       maxSeats,
       maxClients,
-      maxDocketsMonthly: isPilot ? 15 : null,
+      maxDocketsMonthly: isExpiredPilot ? 15 : null,
     };
 
-    const resolvedTierName = isEarlyPioneer
+    const resolvedTierName = isActiveUnlimitedPilot
       ? PIONEER_COHORT_CONFIG.tierName
-      : (isPilot
+      : (isExpiredPilot
         ? 'Free Sandbox Pilot'
         : (currentPlan === 'growth'
           ? 'Growth Tier'
@@ -2231,8 +2234,8 @@ const getFirmPlan = async (req, res) => {
       data: {
         plan: currentPlan,
         tierName: resolvedTierName,
-        isPilot: isPilot || isEarlyPioneer,
-        isPioneerCohort: isEarlyPioneer,
+        isPilot: rawPlan === 'pilot' || isActiveUnlimitedPilot,
+        isPioneerCohort: isActiveUnlimitedPilot,
         subscriptionExpiresAt: firm.subscriptionExpiresAt || null,
         limits,
         currentUsage: {

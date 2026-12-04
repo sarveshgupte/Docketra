@@ -14,20 +14,57 @@ const PIONEER_COHORT_CONFIG = {
 };
 
 /**
+ * Check whether a firm's subscription grant timestamp is absent or still in the future.
+ */
+const isFirmGrantUnexpired = (firm, now = new Date()) => {
+  if (!firm) return false;
+  const expiresAt = firm.subscriptionExpiresAt ? new Date(firm.subscriptionExpiresAt) : null;
+  return !expiresAt || (!Number.isNaN(expiresAt.getTime()) && expiresAt > now);
+};
+
+/**
  * Determine whether a firm is within an active 1-year Pioneer Pilot Cohort grant.
  * Supports both 'pilot' and legacy 'enterprise' cohort records with free_pioneer_1yr billingStatus.
  */
-const isFirmPioneerCohort = (firm) => {
+const isFirmPioneerCohort = (firm, now = new Date()) => {
   if (!firm) return false;
   const billingStatus = String(firm.billingStatus || '').trim();
-  const expiresAt = firm.subscriptionExpiresAt ? new Date(firm.subscriptionExpiresAt) : null;
-  const hasUnexpiredGrant = !expiresAt || (!Number.isNaN(expiresAt.getTime()) && expiresAt > new Date());
+  const hasUnexpiredGrant = isFirmGrantUnexpired(firm, now);
   if (billingStatus === PIONEER_COHORT_CONFIG.billingStatus && hasUnexpiredGrant) {
     return true;
   }
   const rawPlan = String(firm.plan || '').toLowerCase();
-  return Boolean(expiresAt && hasUnexpiredGrant && rawPlan === 'enterprise');
+  return Boolean(firm.subscriptionExpiresAt && hasUnexpiredGrant && rawPlan === 'enterprise');
 };
+
+/**
+ * Determine whether a firm currently qualifies for unlimited Pilot access
+ * (active 1-year Pioneer/Pilot grant, or pilot plan without an explicit finite seat override).
+ */
+const isFirmUnlimitedPilot = (firm, now = new Date()) => {
+  if (!firm) return false;
+  if (isFirmPioneerCohort(firm, now)) return true;
+  const rawPlan = String(firm.plan || '').trim().toLowerCase();
+  if (rawPlan !== 'pilot') return false;
+  if (!isFirmGrantUnexpired(firm, now)) return false;
+  const hasExplicitSeatCap = firm.maxUsers !== undefined
+    && firm.maxUsers !== null
+    && Number.isFinite(Number(firm.maxUsers));
+  return !hasExplicitSeatCap;
+};
+
+/**
+ * Build default 1-year unlimited Pilot subscription metadata for newly created firms.
+ */
+const buildPilotSubscriptionFields = (now = new Date()) => ({
+  plan: PIONEER_COHORT_CONFIG.plan,
+  maxUsers: PIONEER_COHORT_CONFIG.maxUsers, // null = Unlimited seats during 1-year pilot
+  subscriptionStatus: 'active',
+  billingStatus: PIONEER_COHORT_CONFIG.billingStatus,
+  subscriptionExpiresAt: new Date(
+    now.getTime() + PIONEER_COHORT_CONFIG.freeDurationDays * 24 * 60 * 60 * 1000
+  ),
+});
 
 const SUBSCRIPTION_PLANS = {
   starter: {
@@ -103,5 +140,8 @@ module.exports = {
   PIONEER_COHORT_CONFIG,
   SUBSCRIPTION_PLANS,
   PAYMENT_GATEWAY_CONFIG,
+  isFirmGrantUnexpired,
   isFirmPioneerCohort,
+  isFirmUnlimitedPilot,
+  buildPilotSubscriptionFields,
 };

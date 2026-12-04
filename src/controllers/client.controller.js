@@ -4,7 +4,7 @@ const ClientRepository = require('../repositories/ClientRepository');
 const AttachmentRepository = require('../repositories/AttachmentRepository');
 const { mapClientResponse } = require('../mappers/client.mapper');
 const { generateNextClientId } = require('../services/clientIdGenerator');
-const { isFirmPioneerCohort } = require('../constants/subscriptionPlans');
+const { isFirmGrantUnexpired, isFirmUnlimitedPilot } = require('../constants/subscriptionPlans');
 const log = require('../utils/log');
 const { 
   logFactSheetCreated, 
@@ -951,10 +951,15 @@ const createClient = async (req, res) => {
       });
     }
 
-    // Enforce 5-client sandbox limit only on post-cohort standard pilot firms (active 26-firm pilot cohort has no client cap)
+    // All active 1-year Pilot firms get unlimited clients; enforce 5-client limit only after pilot term expires.
     try {
       const firmDoc = await Firm.findById(userFirmId).select('plan billingStatus subscriptionExpiresAt maxUsers').lean();
-      if (firmDoc && String(firmDoc.plan || 'pilot').toLowerCase() === 'pilot' && !isFirmPioneerCohort(firmDoc)) {
+      if (
+        firmDoc
+        && String(firmDoc.plan || 'pilot').toLowerCase() === 'pilot'
+        && !isFirmUnlimitedPilot(firmDoc)
+        && !isFirmGrantUnexpired(firmDoc)
+      ) {
         const activeCount = await ClientRepository.count(userFirmId, {
           isActive: true,
           isSystemClient: { $ne: true },

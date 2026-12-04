@@ -49,7 +49,7 @@ export const SuperadminPlansPage = () => {
     setSaveError('');
     const payload = {
       plan: editing.plan,
-      maxUsers: Number(editing.maxUsers),
+      maxUsers: editing.maxUsers === '' || editing.maxUsers == null ? null : Number(editing.maxUsers),
       subscriptionStatus: editing.subscriptionStatus || null,
       billingStatus: editing.billingStatus || null,
     };

@@ -487,7 +487,7 @@ export const SuperadminDashboard = () => {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-600">
-                      First {pilotCohort.maxFirms} founding firms get 1 full year free with unlimited seats, clients, and dockets under Pilot. Milestone review triggers at {pilotCohort.reviewThreshold} firms.
+                      All Pilot firms get 1 full year free with unlimited users, clients, and dockets. Milestone review triggers at {pilotCohort.reviewThreshold} firms (target: {pilotCohort.maxFirms}).
                     </p>
                   </div>
 

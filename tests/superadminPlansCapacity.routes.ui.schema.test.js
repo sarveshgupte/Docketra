@@ -12,6 +12,7 @@ const planCapacitySchema = schemas['PATCH /firms/:firmId/plan-capacity'];
 assert.ok(planCapacitySchema, 'schema should include PATCH plan-capacity');
 assert.throws(() => planCapacitySchema.body.parse({ randomField: 'x' }), 'schema should reject unknown-only payload');
 assert.doesNotThrow(() => planCapacitySchema.body.parse({ maxUsers: 25 }), 'schema should accept known editable field payload');
+assert.doesNotThrow(() => planCapacitySchema.body.parse({ maxUsers: null }), 'schema should accept null maxUsers for unlimited capacity');
 assert.doesNotThrow(() => planCapacitySchema.body.parse({ plan: 'pilot', billingStatus: 'trialing' }), 'schema should accept known editable field combinations');
 
 const schemaSource = fs.readFileSync(path.resolve(__dirname, '../src/schemas/superadmin.routes.schema.js'), 'utf8');
@@ -42,5 +43,8 @@ assert.ok(plansPage.includes('platform billing-readiness metadata only'), 'priva
 assert.ok(plansPage.includes('const [saving, setSaving] = useState(false)'), 'save should track saving state');
 assert.ok(plansPage.includes('setSaveError('), 'save should handle and render save errors');
 assert.ok(plansPage.includes('try {') && plansPage.includes('catch (e)'), 'save should have error handling');
+
+const firmDetailPage = fs.readFileSync(path.resolve(__dirname, '../ui/src/pages/SuperadminFirmDetailPage.jsx'), 'utf8');
+assert.ok(firmDetailPage.includes("capacityDetails.maxUsers == null ? 'Unlimited'"), 'firm detail must display Unlimited when maxUsers is null');
 
 console.log('✓ superadmin plans/capacity routes, schema, and UI wiring checks passed');

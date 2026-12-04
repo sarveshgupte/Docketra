@@ -3,7 +3,7 @@ const Firm = require('../models/Firm.model');
 const User = require('../models/User.model');
 const Client = require('../models/Client.model');
 const SubscriptionOrder = require('../models/SubscriptionOrder.model');
-const { SUBSCRIPTION_PLANS, PAYMENT_GATEWAY_CONFIG, PIONEER_COHORT_CONFIG, isFirmPioneerCohort } = require('../constants/subscriptionPlans');
+const { SUBSCRIPTION_PLANS, PAYMENT_GATEWAY_CONFIG, PIONEER_COHORT_CONFIG, isFirmUnlimitedPilot } = require('../constants/subscriptionPlans');
 const log = require('../utils/log');
 
 /**
@@ -47,7 +47,7 @@ const getCurrentSubscription = async ({ firmId }) => {
     SubscriptionOrder.find({ firmId }).sort({ createdAt: -1 }).limit(5).lean(),
   ]);
 
-  const isPioneer = isFirmPioneerCohort(firm);
+  const isPioneer = isFirmUnlimitedPilot(firm);
   const currentPlanKey = String(firm.plan || 'pilot').toLowerCase();
   const currentPlanConfig = SUBSCRIPTION_PLANS[currentPlanKey] || {
     id: currentPlanKey,

@@ -1,7 +1,7 @@
 const Firm = require('../models/Firm.model');
 const Plan = require('../models/Plan.model');
 const User = require('../models/User.model');
-const { isFirmPioneerCohort } = require('../constants/subscriptionPlans');
+const { isFirmUnlimitedPilot } = require('../constants/subscriptionPlans');
 const log = require('../utils/log');
 
 class PlanLimitExceededError extends Error {
@@ -69,8 +69,8 @@ const assertFirmPlanCapacity = async ({ firmId, session, incrementBy = 1, role =
 
   const normalizedPlan = String(firm.plan || 'starter').toLowerCase();
 
-  // Active 26-firm 1-year Pilot Cohort firms have unlimited seats & usage quotas.
-  if (isFirmPioneerCohort(firm)) {
+  // Active 1-year Pilot firms (with no explicit finite seat override) have unlimited seats & usage quotas.
+  if (isFirmUnlimitedPilot(firm)) {
     return;
   }
 

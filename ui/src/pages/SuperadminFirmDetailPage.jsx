@@ -113,12 +113,19 @@ export const SuperadminFirmDetailPage = () => {
   }, [firmDiagnostics, firm]);
 
   const capacityDetails = useMemo(() => {
-    const maxUsers = firm?.maxUsers ?? 10;
+    const expiresAt = firm?.subscriptionExpiresAt ? new Date(firm.subscriptionExpiresAt) : null;
+    const isUnexpired = !expiresAt || (!Number.isNaN(expiresAt.getTime()) && expiresAt > new Date());
+    const isUnlimited = Boolean(firm?.isUnlimited)
+      || firm?.maxUsers === null
+      || (firm?.billingStatus === 'free_pioneer_1yr' && isUnexpired);
+    const maxUsers = isUnlimited ? null : (firm?.maxUsers ?? 10);
     const userCount = firm?.userCount ?? 0;
-    const status = userCount > maxUsers
-      ? 'over_capacity'
-      : (maxUsers > 0 && ((userCount / maxUsers) * 100 >= 85) ? 'near_capacity' : 'within_capacity');
-    return { maxUsers, userCount, status };
+    const status = isUnlimited
+      ? 'unlimited'
+      : (userCount > maxUsers
+        ? 'over_capacity'
+        : (maxUsers > 0 && ((userCount / maxUsers) * 100 >= 85) ? 'near_capacity' : 'within_capacity'));
+    return { maxUsers, isUnlimited, userCount, status };
   }, [firm]);
 
   const getApiErrorMessage = (error, fallback) => error?.response?.data?.message || error?.message || fallback;
@@ -226,12 +233,12 @@ export const SuperadminFirmDetailPage = () => {
                 <h2 className="text-lg font-semibold">Plan / limits</h2>
                 <Link className="text-sm text-blue-600 underline" to="/app/superadmin/plans">Open Plans & Capacity</Link>
               </div>
-              <p className="text-sm">Plan: {pretty(firm?.plan || 'Starter')}</p>
-              <p className="text-sm">Max users: {capacityDetails.maxUsers}</p>
+              <p className="text-sm">Plan: {pretty(firm?.plan || 'Pilot')}</p>
+              <p className="text-sm">Max users: {capacityDetails.isUnlimited || capacityDetails.maxUsers == null ? 'Unlimited' : capacityDetails.maxUsers}</p>
               <p className="text-sm">Subscription status: {pretty(firm?.subscriptionStatus || 'trial')}</p>
               <p className="text-sm">Billing status: {pretty(firm?.billingStatus || 'active')}</p>
               <p className="text-sm">Billing owner ID: {firm?.billingOwnerId || 'N/A'}</p>
-              <p className="text-sm">Capacity status: {capacityDetails.status}</p>
+              <p className="text-sm">Capacity status: {capacityDetails.isUnlimited ? 'unlimited' : capacityDetails.status}</p>
             </Card>
 
             <Card className="space-y-2">

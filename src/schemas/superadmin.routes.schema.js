@@ -84,7 +84,7 @@ module.exports = {
     params: firmIdParams2,
     body: z.object({
       plan: z.enum(['pilot', 'starter', 'growth', 'professional', 'enterprise']).optional(),
-      maxUsers: z.coerce.number().int().min(1).max(500).optional(),
+      maxUsers: z.preprocess((val) => (val === '' || val === null ? null : val), z.coerce.number().int().min(1).max(500).nullable()).optional(),
       subscriptionStatus: z.string().trim().max(100).nullable().optional(),
       billingStatus: z.string().trim().max(100).nullable().optional(),
     }).strict().refine((data) => Object.keys(data).length > 0, { message: 'At least one editable field is required.' }),

@@ -27,7 +27,7 @@ const onboardingAnalyticsService = require('../services/onboardingAnalytics.serv
 const { getSupportDiagnosticsSnapshot } = require('../services/superadminDiagnostics.service');
 const { getFirmHealthSnapshot } = require('../services/superadminFirmHealth.service');
 const { buildPilotReadinessSnapshot } = require('../services/superadminPilotReadiness.service');
-const { PIONEER_COHORT_CONFIG, isFirmPioneerCohort } = require('../constants/subscriptionPlans');
+const { PIONEER_COHORT_CONFIG, isFirmUnlimitedPilot } = require('../constants/subscriptionPlans');
 const {
   getFeatureFlagConfigByKey,
   getFeatureFlagsSnapshot,
@@ -643,7 +643,7 @@ const getOnboardingAlerts = async (req, res) => {
 const listFirms = async (req, res) => {
   try {
     const firms = await Firm.find()
-      .select('firmId firmSlug name status createdAt plan maxUsers subscriptionStatus billingStatus billingOwnerId defaultClientId legalConsent storage storageProvider')
+      .select('firmId firmSlug name status createdAt plan maxUsers subscriptionStatus billingStatus subscriptionExpiresAt billingOwnerId defaultClientId legalConsent storage storageProvider')
       .sort({ createdAt: -1 });
 
     const allTenantKeys = [];
@@ -733,6 +733,14 @@ const listFirms = async (req, res) => {
       const resolvedEmailVerifiedAt = admin?.emailVerifiedAt
         || (resolvedEmailVerified ? (admin?.createdAt || firm.createdAt) : null);
 
+      const isUnlimited = isFirmUnlimitedPilot(firm) || firm.maxUsers === null;
+      const hasFiniteMax = !isUnlimited
+        && firm.maxUsers !== null
+        && firm.maxUsers !== undefined
+        && Number.isFinite(Number(firm.maxUsers))
+        && Number(firm.maxUsers) > 0;
+      const resolvedMaxUsers = isUnlimited ? null : (hasFiniteMax ? Number(firm.maxUsers) : 10);
+
       return {
         _id: firm._id,
         firmId: firm.firmId,
@@ -740,10 +748,12 @@ const listFirms = async (req, res) => {
         name: firm.name,
         status: firm.status,
         isActive: firm.status === 'active',
-        plan: firm.plan || 'starter',
-        maxUsers: Number.isFinite(firm.maxUsers) ? firm.maxUsers : 10,
+        plan: firm.plan || 'pilot',
+        maxUsers: resolvedMaxUsers,
+        isUnlimited,
         subscriptionStatus: firm.subscriptionStatus || 'trial',
         billingStatus: firm.billingStatus || 'active',
+        subscriptionExpiresAt: firm.subscriptionExpiresAt || null,
         billingOwnerId: firm.billingOwnerId || null,
         storageMode: firm.storage?.mode || 'docketra_managed',
         storageProvider: firm.storage?.provider || firm.storageProvider || 'docketra',
@@ -2052,7 +2062,7 @@ const activateFirm = async (req, res, next) => {
 const PLAN_VALUES = ['pilot', 'starter', 'growth', 'professional', 'enterprise'];
 
 const buildPlanCapacityMetadata = (firm, userCount = 0) => {
-  const isUnlimited = isFirmPioneerCohort(firm) || firm?.maxUsers === null;
+  const isUnlimited = isFirmUnlimitedPilot(firm) || firm?.maxUsers === null;
   const hasFiniteMax = !isUnlimited && firm?.maxUsers !== undefined && Number.isFinite(Number(firm.maxUsers)) && Number(firm.maxUsers) > 0;
   const maxUsers = hasFiniteMax ? Number(firm.maxUsers) : (isUnlimited ? null : 0);
   const safeUserCount = Number.isFinite(Number(userCount)) ? Number(userCount) : 0;
@@ -2105,7 +2115,9 @@ const updateFirmPlanCapacity = async (req, res) => {
     const { firmId } = req.params;
     const updates = {};
     if (Object.prototype.hasOwnProperty.call(req.body, 'plan')) updates.plan = String(req.body.plan || '').toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(req.body, 'maxUsers')) updates.maxUsers = Number(req.body.maxUsers);
+    if (Object.prototype.hasOwnProperty.call(req.body, 'maxUsers')) {
+      updates.maxUsers = req.body.maxUsers === null ? null : Number(req.body.maxUsers);
+    }
     if (Object.prototype.hasOwnProperty.call(req.body, 'subscriptionStatus')) updates.subscriptionStatus = req.body.subscriptionStatus || null;
     if (Object.prototype.hasOwnProperty.call(req.body, 'billingStatus')) updates.billingStatus = req.body.billingStatus || null;
 

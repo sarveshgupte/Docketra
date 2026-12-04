@@ -26,7 +26,7 @@ const { coercePrimaryAdminCreationFields } = require('../utils/hierarchy.utils')
 const { setupDefaultFirm } = require('./firmSetup.service');
 const { resolveCanonicalTenantFromFirmId } = require('./tenantIdentity.service');
 const { RESERVED_FIRM_SLUGS } = require('../middleware/firmSlugGuard.middleware');
-const { PIONEER_COHORT_CONFIG } = require('../constants/subscriptionPlans');
+const { PIONEER_COHORT_CONFIG, buildPilotSubscriptionFields } = require('../constants/subscriptionPlans');
 const { resolveAllowedFrontendOrigin } = require('./authGoogle.service');
 
 const SALT_ROUNDS = 10;
@@ -606,18 +606,16 @@ const createFirmAndAdmin = async ({
     agreementType: 'PILOT_CLICKWRAP',
   } : null);
 
-  // First 26 founding firms in the Pilot Cohort receive 1 year free with unlimited usage quotas under pilot.
+  // All Pilot firms receive 1 year free with unlimited seats, clients, and dockets.
   // Log a pricing-decision milestone alert once we reach 20 onboarded firms.
-  // Firms after the 26-firm cohort receive the standard sandbox Pilot fallback until final pricing is launched.
   const firmNumeric = Number(String(firmId || '').replace('FIRM', '')) || 1;
-  const isEarlyPioneer = firmNumeric <= PIONEER_COHORT_CONFIG.maxFirms;
-  const oneYearFromNow = new Date(Date.now() + PIONEER_COHORT_CONFIG.freeDurationDays * 24 * 60 * 60 * 1000);
-
-  const plan = isEarlyPioneer ? PIONEER_COHORT_CONFIG.plan : 'pilot';
-  const maxUsers = isEarlyPioneer ? PIONEER_COHORT_CONFIG.maxUsers : 10;
-  const subscriptionStatus = isEarlyPioneer ? 'active' : null;
-  const billingStatus = isEarlyPioneer ? PIONEER_COHORT_CONFIG.billingStatus : null;
-  const subscriptionExpiresAt = isEarlyPioneer ? oneYearFromNow : null;
+  const {
+    plan,
+    maxUsers,
+    subscriptionStatus,
+    billingStatus,
+    subscriptionExpiresAt,
+  } = buildPilotSubscriptionFields();
 
   if (firmNumeric >= PIONEER_COHORT_CONFIG.pricingReviewThreshold && firmNumeric <= PIONEER_COHORT_CONFIG.maxFirms) {
     log.warn('[PILOT_MILESTONE_20_FIRMS] Pilot cohort reached pricing review threshold', {
