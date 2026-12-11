@@ -102,6 +102,7 @@ export const StorageSettingsPage = lazyPage(() => import('../pages/StorageSettin
 export const DataStorageMapPage = lazyPage(() => import('../pages/DataStorageMapPage'), 'DataStorageMapPage');
 export const StorageOAuthSuccessPage = lazyPage(() => import('../pages/StorageOAuthSuccessPage'), 'StorageOAuthSuccessPage');
 export const AiSettingsPage = lazyPage(() => import('../pages/AiSettingsPage'), 'AiSettingsPage');
+export const PrecedentSearchPage = lazyPage(() => import('../pages/PrecedentSearchPage'), 'PrecedentSearchPage');
 export const PlatformDashboard = lazyPage(() => import('../pages/SuperadminDashboard'), 'SuperadminDashboard');
 export const FirmsManagement = lazyPage(() => import('../pages/FirmsManagement'), 'FirmsManagement');
 export const SuperadminOnboardingInsightsPage = lazyPage(() => import('../pages/SuperadminOnboardingInsightsPage'), 'SuperadminOnboardingInsightsPage');
@@ -205,5 +206,6 @@ export const PlatformCmsPage = lazyPage(() => import('../pages/platform/CmsPage'
 export const PlatformTaskManagerPage = lazyPage(() => import('../pages/platform/TaskManagerPage'), 'default');
 export const PlatformSettingsPage = lazyPage(() => import('../pages/platform/SettingsPage'), 'default');
 export const DocketraIntelligencePage = lazyPage(() => import('../pages/platform/DocketraIntelligencePage'), 'default');
+export const PrecedentsPage = lazyPage(() => import('../pages/platform/PrecedentsPage'), 'default');
 
 export const FindWorkspacePage = lazyPage(() => import('../pages/FindWorkspacePage'), 'FindWorkspacePage');

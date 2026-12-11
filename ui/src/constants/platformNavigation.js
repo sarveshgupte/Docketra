@@ -243,10 +243,24 @@ export const getPlatformNavigation = (firmSlug, roleOrUser = 'USER', permissions
       to: ROUTES.DOCKETRA_INTELLIGENCE(firmSlug),
       activeMatch: 'exactOrDescendant',
     }] : []),
+    {
+      id: 'precedents',
+      label: 'Precedents',
+      icon: icons.compliance,
+      to: ROUTES.PRECEDENTS(firmSlug),
+      activeMatch: 'exactOrDescendant',
+    },
+    {
+      id: 'precedent-search',
+      label: 'Precedent Search',
+      icon: icons.intelligence,
+      to: ROUTES.PRECEDENT_SEARCH(firmSlug),
+      activeMatch: 'exactOrDescendant',
+    },
     { id: 'workbaskets-group', label: 'Workbaskets', type: 'group', children: workbasketsGroupChildren },
     { id: 'worklists-group', label: 'Worklists', type: 'group', children: scopedWorklistItems.length ? scopedWorklistItems : [{ id: 'my-worklist', label: 'My Worklist', icon: icons.dashboard, to: ROUTES.WORKLIST(firmSlug), activeMatch: 'exactOrDescendant' }] },
     ...(qcGroupChildren.length ? [{ id: 'qc-worklists-group', label: 'QC Worklists', type: 'group', children: qcGroupChildren }] : []),
-  ].filter((item) => item.id === 'compliance-control-room' || item.id === 'docketra-intelligence' || (Array.isArray(item.children) && item.children.length > 0));
+  ].filter((item) => item.id === 'compliance-control-room' || item.id === 'docketra-intelligence' || item.id === 'precedents' || item.id === 'precedent-search' || (Array.isArray(item.children) && item.children.length > 0));
 
   const isNavHidden = (id) => TASK_MANAGER_MVP_ENABLED && FIRM_PILOT_SURFACE.hideFromNavigation.has(id);
   const administrationItems = (!isNavHidden('settings') && hasAtLeastRole(normalizedRole, 'MANAGER'))

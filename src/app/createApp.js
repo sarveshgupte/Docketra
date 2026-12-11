@@ -102,6 +102,7 @@ const bulkUploadRoutes = require('../routes/bulkUpload.routes');
 const productUpdateRoutes = require('../routes/productUpdate.routes');
 const feedbackRoutes = require('../routes/feedback.routes');
 const knowledgeItemRoutes = require('../routes/knowledgeItem.routes');
+const precedentBriefRoutes = require('../routes/precedentBrief.routes');
 const docketRoutes = require('../routes/docket.routes');
 const attachmentRoutes = require('../routes/attachment.routes');
 const docketSessionRoutes = require('../routes/docketSession.routes');
@@ -112,6 +113,7 @@ const docketExceptionRoutes = require('../routes/docketException.routes');
 const docketEffortRoutes = require('../routes/docketEffort.routes');
 const subscriptionRoutes = require('../routes/subscription.routes');
 const mcaComplianceRoutes = require('../routes/mcaCompliance.routes');
+const precedentRoutes = require('../routes/precedent.routes');
 const whatsappWebhookRoutes = require('../routes/whatsappWebhook.routes');
 const tenantResolver = require('../middleware/tenantResolver');
 const { RESERVED_FIRM_SLUGS, firmSlugGuard } = require('../middleware/firmSlugGuard.middleware');
@@ -432,6 +434,7 @@ const createApp = () => {
     feedbackRoutes,
     settingsRoutes,
     knowledgeItemRoutes,
+    precedentBriefRoutes,
     emailCaptureRoutes,
     documentItemRoutes,
     clientPortalRoutes,
@@ -439,6 +442,7 @@ const createApp = () => {
     docketEffortRoutes,
     subscriptionRoutes,
     mcaComplianceRoutes,
+    precedentRoutes,
   });
 
 

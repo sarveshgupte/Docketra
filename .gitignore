@@ -90,3 +90,4 @@ __pycache__/
 YouPI-PG/
 .claude/
 agent/
+.agents/skills/sellbird/

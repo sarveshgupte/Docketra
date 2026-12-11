@@ -8,10 +8,13 @@ import { useAuth } from '../../hooks/useAuth';
 import { isFirmManagerOrAbove } from '../../utils/permissions';
 import { getFirmConfig } from '../../utils/firmConfig';
 import { WorkingPaperReconciliationModal } from './WorkingPaperReconciliationModal';
+import { DocketChecklistPanel } from '../../components/docket/DocketChecklistPanel';
 
 export const CaseDetailAttachmentsPanel = ({
   caseId,
   attachments = [],
+  checklist = [],
+  clientName = '',
   sectionLoading = false,
   selectedFile = null,
   uploadingFile = false,
@@ -22,7 +25,7 @@ export const CaseDetailAttachmentsPanel = ({
   onFileDescriptionChange,
   onOpenRequestTab,
 }) => {
-  const { showError, showWarning } = useToast();
+  const { showError, showSuccess, showWarning } = useToast();
   const { user } = useAuth();
   const [downloadingId, setDownloadingId] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -272,6 +275,12 @@ export const CaseDetailAttachmentsPanel = ({
           </span>
         </div>
       </form>
+
+      <DocketChecklistPanel
+        checklist={checklist}
+        clientName={clientName}
+        onCopySuccess={showSuccess}
+      />
 
       {sectionLoading ? <p className="case-detail__empty-note mt-3">Loading attachments…</p> : null}
       {!sectionLoading && attachments.length === 0 ? (

@@ -10,6 +10,8 @@ const UploadSession = require('../models/UploadSession.model');
 const { sendEmail } = require('../services/email.service');
 const { createNotification, NotificationTypes } = require('../domain/notifications');
 const Client = require('../models/Client.model');
+const Firm = require('../models/Firm.model');
+const { isAiPreCheckEligible } = require('../services/aiDocumentPreCheck.service');
 const { ITEM_STATUSES, toClientFacingChecklist, normalizeChecklistItem, getChecklistSummary, computeComplianceStateFromChecklist } = require('../services/clientRequestChecklist.service');
 
 async function resolveClientEmail(caseData, firmId) {
@@ -488,6 +490,7 @@ async function uploadDocument(req, res) {
       createdBy: 'client-upload@external.local',
       createdByName: 'Client Upload Link',
       source: 'CLIENT_UPLOAD',
+      checklistItemId: checklistItemId ? String(checklistItemId).trim() : null,
     });
 
     // Write client comment & document upload to Docket Comment Feed
@@ -508,6 +511,20 @@ async function uploadDocument(req, res) {
       const normalizedChecklist = caseData.checklist.map((item, idx) => normalizeChecklistItem(item, idx));
       const idx = normalizedChecklist.findIndex((item) => String(item?.id || '') === String(checklistItemId));
       if (idx >= 0) {
+        let pendingAiVerification = null;
+        if (process.env.REDIS_URL) {
+          const firmDoc = await Firm.findById(session.firmId).select('settings').lean();
+          if (isAiPreCheckEligible({ firm: firmDoc, mimeType: req.file.mimetype })) {
+            pendingAiVerification = {
+              status: 'PENDING',
+              detectedDocType: null,
+              entityMatch: null,
+              isSigned: null,
+              issues: [],
+              checkedAt: null,
+            };
+          }
+        }
         normalizedChecklist[idx] = normalizeChecklistItem({
           ...normalizedChecklist[idx],
           status: ITEM_STATUSES.SUBMITTED,
@@ -515,6 +532,7 @@ async function uploadDocument(req, res) {
           uploadedFileName: req.file.originalname,
           submittedAt: new Date(),
           submittedBy: 'client_upload_link',
+          aiVerification: pendingAiVerification,
         }, idx);
         const nextComplianceState = computeComplianceStateFromChecklist({
           checklist: normalizedChecklist,
@@ -535,6 +553,7 @@ async function uploadDocument(req, res) {
       caseId: caseData.caseId,
       folderId: targetFolderId,
       fileId: caseFile._id,
+      checklistItemId: caseFile.checklistItemId || null,
     });
 
     // Early auto-unpend: If docket is currently pended, transition PEND -> ASSIGNED

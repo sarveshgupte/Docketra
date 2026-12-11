@@ -17,6 +17,8 @@ const DEFAULT_FIRM_SETTINGS = {
   strictFirmOwnedStorage: false,
   restrictTraineeDownloads: false,
   weeklyAuditDigestEnabled: true,
+  precedentBriefsEnabled: true,
+  aiVerificationEnabled: true,
   mcaGateway: {
     provider: 'sandbox',
     apiKey: '',
@@ -104,6 +106,8 @@ const normalizeFirmSettings = (raw = {}) => ({
   strictFirmOwnedStorage: Boolean(raw.strictFirmOwnedStorage),
   restrictTraineeDownloads: Boolean(raw.restrictTraineeDownloads ?? raw.traineeLaptopShield),
   weeklyAuditDigestEnabled: raw.weeklyAuditDigestEnabled !== false,
+  precedentBriefsEnabled: raw.precedentBriefsEnabled !== false,
+  aiVerificationEnabled: raw.aiVerificationEnabled !== false,
   mcaGateway: {
     provider: ['sandbox', 'surepass', 'karza', 'signzy'].includes(raw?.mcaGateway?.provider)
       ? raw.mcaGateway.provider

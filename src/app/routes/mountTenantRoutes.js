@@ -44,6 +44,7 @@ const mountTenantRoutes = (app, deps) => {
     feedbackRoutes,
     settingsRoutes,
     knowledgeItemRoutes,
+    precedentBriefRoutes,
     emailCaptureRoutes,
     documentItemRoutes,
     clientPortalRoutes,
@@ -51,6 +52,7 @@ const mountTenantRoutes = (app, deps) => {
     docketEffortRoutes,
     subscriptionRoutes,
     mcaComplianceRoutes,
+    precedentRoutes,
   } = deps;
 
   app.use('/api/users', ...tenantScopedApiAccess, writeGuardChain, userRoutes);
@@ -70,6 +72,7 @@ const mountTenantRoutes = (app, deps) => {
   app.use('/api/reports', ...tenantScopedApiAccess, writeGuardChain, reportsRoutes);
   app.use('/api/insights', ...tenantScopedApiAccess, writeGuardChain, insightsRoutes);
   app.use('/api/firm/:firmId', ...tenantScopedApiAccess, writeGuardChain, firmMetricsRoutes);
+  app.use('/api/firms/:firmId/precedents', ...tenantScopedApiAccess, writeGuardChain, precedentRoutes);
   const skipStorageOAuthCallback = (middleware) => (req, res, next) => {
     if (req.method === 'GET' && req.path === '/google/callback') {
       return next();
@@ -97,6 +100,7 @@ const mountTenantRoutes = (app, deps) => {
   app.use('/api/feedback', authenticate, writeGuardChain, feedbackRoutes);
   app.use('/api/settings', ...tenantScopedApiAccess, writeGuardChain, settingsRoutes);
   app.use('/api/knowledge-items', ...tenantScopedApiAccess, writeGuardChain, knowledgeItemRoutes);
+  app.use('/api/precedent-briefs', ...tenantScopedApiAccess, writeGuardChain, precedentBriefRoutes);
   app.use('/api/email-captures', ...tenantScopedApiAccess, writeGuardChain, emailCaptureRoutes);
   app.use('/api/document-items', ...tenantScopedApiAccess, writeGuardChain, documentItemRoutes);
   app.use('/api/client-portal', ...tenantScopedApiAccess, writeGuardChain, clientPortalRoutes);

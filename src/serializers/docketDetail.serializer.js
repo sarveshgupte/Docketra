@@ -111,6 +111,7 @@ function serializeDocketDetailDto({ caseObject = {}, client = null, ownerTeam = 
       submittedAt: item?.submittedAt || null,
       reviewedAt: item?.reviewedAt || null,
       sortOrder: Number.isFinite(Number(item?.sortOrder)) ? Number(item.sortOrder) : 0,
+      aiVerification: item?.aiVerification || null,
     })) : [],
     approvalStage: caseObject.approval_stage ? {
       approvalType: toStringOrNull(caseObject.approval_stage.approval_type),

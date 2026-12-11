@@ -24,6 +24,7 @@ const { getCanonicalDocketState } = require('../utils/docketStateMapper');
 const { canTransition } = require('../utils/docketStateTransitions');
 const { getFirmSlaCalendarConfig } = require('./firmCalendar.service');
 const { isWorkingDay } = require('./caseSla.service');
+const { triggerPrecedentBriefAsync } = require('./precedentBrief.service');
 
 const getCaseNumberCandidates = (id) => {
   if (!id) return [];
@@ -848,6 +849,14 @@ async function qcDecision({ docketId, firmId, actor, decision, comment }) {
       to: docket.qcOutcome,
     }],
   });
+
+  if (targetCanonicalState === 'RESOLVED') {
+    triggerPrecedentBriefAsync({
+      firmId,
+      docketId: docket.caseId || docket.caseNumber,
+      actorXID: actor?.xID || 'SYSTEM',
+    });
+  }
 
   return docket;
 }

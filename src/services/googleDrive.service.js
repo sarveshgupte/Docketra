@@ -489,10 +489,11 @@ class GoogleDriveService {
     };
   }
 
-  async uploadFile(firmId, file) {
+  async uploadFile(firmId, file, parentFolderId = null) {
     try {
       const { drive, rootFolderId } = await this.getClient(firmId);
-      if (!rootFolderId) throw new Error('Firm storage rootFolderId is missing');
+      const targetParentId = parentFolderId || rootFolderId;
+      if (!targetParentId) throw new Error('Firm storage rootFolderId is missing');
 
       const body = file?.buffer ? Readable.from(file.buffer) : file?.stream;
       if (!body) throw new Error('File stream/buffer is required');
@@ -500,19 +501,91 @@ class GoogleDriveService {
       const upload = await drive.files.create({
         requestBody: {
           name: file.originalname || file.filename || 'upload.bin',
-          parents: [rootFolderId],
+          parents: [targetParentId],
         },
         media: {
           mimeType: file.mimetype || 'application/octet-stream',
           body,
         },
         supportsAllDrives: true,
-        fields: 'id,name,webViewLink,mimeType,size,createdTime',
+        fields: 'id,name,webViewLink,mimeType,size,createdTime,modifiedTime',
       });
 
       return upload.data;
     } catch (error) {
       log.error('[STORAGE]', { event: 'upload_failed', firmId, message: error.message });
+      await this.handleProviderError(firmId, error);
+      throw error;
+    }
+  }
+
+  async ensurePrecedentFolder(firmId) {
+    const firm = await Firm.findById(firmId).select('aiConfig storageConfig storage');
+    if (!firm) throw new Error('Firm not found');
+
+    const existingFolderId = firm?.aiConfig?.drivePrecedentFolderId;
+    if (existingFolderId) {
+      return {
+        folderId: existingFolderId,
+        folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(existingFolderId)}`,
+        created: false,
+      };
+    }
+
+    const { drive, rootFolderId } = await this.getClient(firmId);
+    if (!rootFolderId) throw new Error('Firm storage rootFolderId is missing');
+
+    const existing = await drive.files.list({
+      q: `name = 'Precedents' and '${rootFolderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+      fields: 'files(id,name)',
+    });
+
+    const foundId = existing?.data?.files?.[0]?.id || null;
+    const folderId = foundId || await this.createFolder('Precedents', rootFolderId, drive);
+
+    await Firm.updateOne(
+      { _id: firm._id },
+      { $set: { 'aiConfig.drivePrecedentFolderId': folderId } }
+    );
+
+    return {
+      folderId,
+      folderUrl: `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`,
+      created: !foundId,
+    };
+  }
+
+  async getFileMetadata(firmId, fileId) {
+    try {
+      const { drive } = await this.getClient(firmId);
+      const res = await drive.files.get({
+        fileId,
+        supportsAllDrives: true,
+        fields: 'id,name,mimeType,webViewLink,modifiedTime,size,trashed,parents',
+      });
+      return res.data;
+    } catch (error) {
+      await this.handleProviderError(firmId, error);
+      throw error;
+    }
+  }
+
+  async listFolderFiles(firmId, folderId) {
+    try {
+      const { drive, rootFolderId } = await this.getClient(firmId);
+      const targetFolderId = folderId || rootFolderId;
+      if (!targetFolderId) throw new Error('Target Google Drive folder ID is missing');
+
+      const res = await drive.files.list({
+        q: `'${targetFolderId}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false`,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+        fields: 'files(id,name,mimeType,webViewLink,size,createdTime,modifiedTime)',
+      });
+      return res.data?.files || [];
+    } catch (error) {
       await this.handleProviderError(firmId, error);
       throw error;
     }

@@ -107,6 +107,11 @@ const caseFileSchema = new mongoose.Schema(
     clientId: {
       type: String,
     },
+    checklistItemId: {
+      type: String,
+      trim: true,
+      default: null,
+    },
     source: {
       type: String,
       enum: ['upload', 'client_cfs', 'CLIENT_UPLOAD', 'WHATSAPP_FORWARD', 'whatsapp_forward', 'whatsapp_intake'],

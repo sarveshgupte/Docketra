@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Case = require('../models/Case.model');
 const { COMPLIANCE_STATES } = require('../domain/compliance/complianceStateMachine');
 const { createNotification } = require('../domain/notifications');
+const { triggerPrecedentBriefAsync } = require('./precedentBrief.service');
 
 const APPROVAL_TYPES = new Set(['internal_partner', 'client', 'authorised_signatory', 'other']);
 const APPROVAL_STATUSES = new Set(['pending', 'approved', 'rejected', 'cancelled']);
@@ -221,6 +222,14 @@ const decideApproval = async ({
       },
       title: `Approval ${normalizedDecision}`,
       message: `Approval ${normalizedDecision} for docket ${docket.caseId || docket.caseNumber}.`,
+    });
+  }
+
+  if (normalizedDecision === 'approved') {
+    triggerPrecedentBriefAsync({
+      firmId: String(firmId),
+      docketId: docket.caseId || docket.caseNumber,
+      actorXID: actor || approver || 'SYSTEM',
     });
   }
 

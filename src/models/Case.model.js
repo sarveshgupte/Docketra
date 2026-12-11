@@ -278,6 +278,21 @@ const caseSchema = new mongoose.Schema({
       submittedBy: { type: String, trim: true, default: null },
       reviewedAt: { type: Date, default: null },
       reviewedByXID: { type: String, trim: true, uppercase: true, default: null },
+      aiVerification: {
+        type: new mongoose.Schema({
+          status: {
+            type: String,
+            enum: ['VERIFIED', 'FLAGGED', 'UNREADABLE', 'PENDING'],
+            default: 'PENDING',
+          },
+          detectedDocType: { type: String, trim: true, maxlength: 120, default: null },
+          entityMatch: { type: Boolean, default: null },
+          isSigned: { type: Boolean, default: null },
+          issues: { type: [String], default: [] },
+          checkedAt: { type: Date, default: null },
+        }, { _id: false }),
+        default: null,
+      },
     }],
     default: [],
   },

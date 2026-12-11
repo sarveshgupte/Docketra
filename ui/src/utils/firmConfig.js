@@ -16,6 +16,8 @@ const DEFAULT_FIRM_CONFIG = {
   brandLogoUrl: '',
   strictFirmOwnedStorage: false,
   restrictTraineeDownloads: false,
+  precedentBriefsEnabled: true,
+  aiVerificationEnabled: true,
   mcaGateway: {
     provider: 'sandbox',
     apiKey: '',

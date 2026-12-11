@@ -43,7 +43,31 @@ const { moveToDLQ, getDLQSize } = require('../queues/storage.dlq');
 const { getQueueDepth } = require('../queues/storage.queue');
 const { updateTenantStorageUsage } = require('../utils/updateTenantStorageUsage');
 const { setWorkerStatus } = require('../services/workerRegistry.service');
-const { analyzeDocument } = require('../queues/documentAnalysis.queue');
+const { analyzeDocument, enqueueChecklistPreCheck } = require('../queues/documentAnalysis.queue');
+const { isAiPreCheckEligible } = require('../services/aiDocumentPreCheck.service');
+
+async function enqueueChecklistPreCheckIfEligible({ caseFile, driveFileId, checklistItemId = null }) {
+  const targetChecklistItemId = checklistItemId || caseFile?.checklistItemId || null;
+  if (!caseFile?.caseId || !driveFileId || !targetChecklistItemId) return;
+  try {
+    const firm = await Firm.findById(caseFile.firmId).select('settings').lean();
+    if (!isAiPreCheckEligible({ firm, mimeType: caseFile.mimeType })) return;
+    await enqueueChecklistPreCheck({
+      firmId: String(caseFile.firmId),
+      caseId: caseFile.caseId,
+      checklistItemId: targetChecklistItemId,
+      caseFileId: String(caseFile._id),
+      driveFileId,
+      mimeType: caseFile.mimeType,
+    });
+  } catch (err) {
+    log.warn('[StorageWorker] AI pre-check enqueue skipped', {
+      firmId: String(caseFile.firmId),
+      caseId: caseFile.caseId,
+      message: err.message,
+    });
+  }
+}
 
 // Wire up dynamic metric providers so getSnapshot() reflects live queue state
 setDLQSizeProvider(getDLQSize);
@@ -225,6 +249,11 @@ const storageWorker = new Worker(
           if (caseFile.storageFileId && caseFile.uploadStatus !== 'uploaded') {
             log.info('[StorageWorker]', { event: 'partial_state_reconcile', jobType: job.name, firmId, fileId });
             await CaseFile.findByIdAndUpdate(fileId, { uploadStatus: 'uploaded' });
+            await enqueueChecklistPreCheckIfEligible({
+              caseFile,
+              driveFileId: caseFile.storageFileId,
+              checklistItemId: job.data?.checklistItemId,
+            });
             log.info('[StorageWorker]', { event: 'reconcile_complete', jobType: job.name, firmId, fileId });
             break;
           }
@@ -404,6 +433,12 @@ const storageWorker = new Worker(
           if (caseFile.localPath) {
             await cleanupTempFile(caseFile.localPath);
           }
+
+          await enqueueChecklistPreCheckIfEligible({
+            caseFile,
+            driveFileId,
+            checklistItemId: job.data?.checklistItemId,
+          });
 
           log.info('[StorageWorker]', { event: 'file_uploaded', jobType: job.name, firmId, folderId: targetFolderId });
           break;

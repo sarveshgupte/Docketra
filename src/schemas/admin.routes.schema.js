@@ -86,6 +86,8 @@ const firmSettingsBody = z.object({
     restrictTraineeDownloads: z.boolean().optional(),
     traineeLaptopShield: z.boolean().optional(),
     weeklyAuditDigestEnabled: z.boolean().optional(),
+    precedentBriefsEnabled: z.boolean().optional(),
+    aiVerificationEnabled: z.boolean().optional(),
     mcaGateway: z.object({
       provider: z.enum(['sandbox', 'surepass', 'karza', 'signzy']).optional(),
       apiKey: z.string().trim().max(500).optional(),

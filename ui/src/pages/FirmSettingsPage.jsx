@@ -115,6 +115,16 @@ const featureRows = [
     label: 'Trainee Laptop Shield',
     helpText: 'Stops article assistants from downloading client files to personal laptops or pendrives. In-app document preview stays active.',
   },
+  {
+    name: 'aiVerificationEnabled',
+    label: 'AI document pre-check',
+    helpText: 'Automatically verify client drop uploads against legal name, PAN/CIN, and checklist requirements in memory.',
+  },
+  {
+    name: 'precedentBriefsEnabled',
+    label: 'Auto-Generate Precedent Briefs',
+    helpText: 'Automatically summarize execution steps, checker lessons, and Drive links whenever a checker approves a docket.',
+  },
 ];
 
 const formatAuditValue = (value) => {
@@ -694,6 +704,8 @@ export const FirmSettingsPage = () => {
       brandLogoUrl: typeof config.brandLogoUrl === 'string' ? config.brandLogoUrl.trim() : '',
       strictFirmOwnedStorage: Boolean(config.strictFirmOwnedStorage),
       restrictTraineeDownloads: Boolean(config.restrictTraineeDownloads),
+      aiVerificationEnabled: config.aiVerificationEnabled !== false,
+      precedentBriefsEnabled: config.precedentBriefsEnabled !== false,
       mcaGateway: {
         provider: config.mcaGateway?.provider || 'sandbox',
         apiKey: typeof config.mcaGateway?.apiKey === 'string' ? config.mcaGateway.apiKey.trim() : '',

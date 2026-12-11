@@ -15,6 +15,24 @@ const toTrimmedString = (value, max = 1000) => {
   return normalized.slice(0, max);
 };
 
+const VALID_AI_VERIFICATION_STATUSES = new Set(['VERIFIED', 'FLAGGED', 'UNREADABLE', 'PENDING']);
+
+const normalizeAiVerification = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+  const statusCandidate = String(raw.status || '').trim().toUpperCase();
+  if (!VALID_AI_VERIFICATION_STATUSES.has(statusCandidate)) return null;
+  return {
+    status: statusCandidate,
+    detectedDocType: toTrimmedString(raw.detectedDocType, 120) || null,
+    entityMatch: typeof raw.entityMatch === 'boolean' ? raw.entityMatch : null,
+    isSigned: typeof raw.isSigned === 'boolean' ? raw.isSigned : null,
+    issues: Array.isArray(raw.issues)
+      ? raw.issues.map((entry) => toTrimmedString(entry, 300)).filter(Boolean).slice(0, 10)
+      : [],
+    checkedAt: raw.checkedAt ? new Date(raw.checkedAt) : null,
+  };
+};
+
 const normalizeChecklistItem = (item = {}, fallbackSortOrder = 0) => {
   const statusCandidate = String(item?.status || '').trim().toLowerCase();
   const status = VALID_ITEM_STATUSES.has(statusCandidate) ? statusCandidate : ITEM_STATUSES.REQUESTED;
@@ -33,6 +51,7 @@ const normalizeChecklistItem = (item = {}, fallbackSortOrder = 0) => {
     submittedBy: toTrimmedString(item?.submittedBy, 120) || null,
     reviewedAt: item?.reviewedAt ? new Date(item.reviewedAt) : null,
     reviewedByXID: toTrimmedString(item?.reviewedByXID, 20).toUpperCase() || null,
+    aiVerification: normalizeAiVerification(item?.aiVerification),
   };
 };
 

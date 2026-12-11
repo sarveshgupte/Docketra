@@ -60,6 +60,7 @@ import {
   KnowledgeLibraryPage,
   PlatformSettingsPage,
   DocketraIntelligencePage,
+  PrecedentsPage,
   PcsCommandCenter,
   WorkspaceSetupPage,
 } from './lazyPages';
@@ -306,6 +307,14 @@ export const ProtectedRoutes = () => (
           )}
         />
         <Route
+          path="precedents"
+          element={(
+            <ProtectedRoute>
+              <PrecedentsPage />
+            </ProtectedRoute>
+          )}
+        />
+        <Route
           path="qc-queue"
           element={(
             <ProtectedRoute>
@@ -461,6 +470,16 @@ export const ProtectedRoutes = () => (
               <KnowledgeLibraryPage />
             </ProtectedRoute>
             </PilotRouteGate>
+          )}
+        />
+        <Route
+          path="precedent-search"
+          element={(
+            <RouteErrorBoundary title="Unable to load Precedent Search" message="Precedent search is temporarily unavailable. Please retry or reload the page.">
+              <ProtectedRoute>
+                <PrecedentSearchPage />
+              </ProtectedRoute>
+            </RouteErrorBoundary>
           )}
         />
         <Route

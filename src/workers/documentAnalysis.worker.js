@@ -7,6 +7,7 @@ const { googleDriveService } = require('../services/googleDrive.service');
 const { extractTextFromFile } = require('../services/documentIntelligence/textExtraction.service');
 const { sanitizeTextForAI } = require('../services/documentIntelligence/textSanitizer.service');
 const aiService = require('../services/ai/ai.service');
+const { runChecklistItemPreCheck } = require('../services/aiDocumentPreCheck.service');
 const log = require('../utils/log');
 
 const redisUrl = process.env.REDIS_URL;
@@ -14,15 +15,23 @@ const isAnalysisEnabled = String(process.env.ENABLE_AI_ANALYSIS || 'false').toLo
 
 let documentAnalysisWorker = null;
 
-if (!redisUrl || !isAnalysisEnabled) {
+if (!redisUrl) {
   setWorkerStatus('documentAnalysis', 'disabled');
 } else {
   setWorkerStatus('documentAnalysis', 'starting');
   documentAnalysisWorker = new Worker(
     'documentAnalysisQueue',
     async (job) => {
+      if (job.name === 'PRECHECK_CHECKLIST_DOCUMENT') {
+        return runChecklistItemPreCheck(job.data || {});
+      }
+
       if (job.name !== 'ANALYZE_DOCUMENT') {
         throw new UnrecoverableError(`Unknown document analysis job type: ${job.name}`);
+      }
+
+      if (!isAnalysisEnabled) {
+        return { skipped: true, reason: 'legacy_analysis_disabled' };
       }
 
       const { attachmentId, firmId } = job.data || {};

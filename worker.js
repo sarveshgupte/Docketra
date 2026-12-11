@@ -13,6 +13,7 @@ const workerModules = [
   './src/workers/slaCheck.worker.js',
   './src/workers/reportGeneration.worker.js',
   './src/workers/bulkProcess.worker.js',
+  './src/workers/precedentIndex.worker.js',
 ];
 
 workerModules.forEach((workerModulePath) => require(workerModulePath));

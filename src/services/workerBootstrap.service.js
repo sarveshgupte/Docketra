@@ -26,6 +26,7 @@ const workerModules = [
   { name: 'REPORT_GENERATION_WORKER', path: '../workers/reportGeneration.worker' },
   { name: 'BULK_PROCESS_WORKER', path: '../workers/bulkProcess.worker' },
   { name: 'MCA_SYNC_WORKER', path: '../workers/mcaSync.worker' },
+  { name: 'PRECEDENT_INDEX_WORKER', path: '../workers/precedentIndex.worker' },
 ];
 
 const startWorkerModule = ({ name, path }) => {
