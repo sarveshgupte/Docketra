@@ -76,48 +76,18 @@ async function generateDocketFields() {
 }
 
 /**
- * Generate chat completion response using Gemini API REST endpoint.
- * Suitable for free tier (gemini-1.5-flash) and other Gemini models.
- * 
- * @param {string} message - User message
- * @param {string} systemInstruction - System instruction/context for the advisor mode
- * @param {object} options - Generation options (apiKey, model, temperature, etc.)
+ * Shared Gemini generateContent request executor with redacted error reporting.
  */
-async function generateChatResponse(message, systemInstruction, options = {}) {
+async function callGeminiGenerateContent(requestBody, options = {}) {
   const apiKey = options.apiKey || process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured');
+    const err = new Error('GEMINI_API_KEY is not configured');
+    err.code = 'AI_API_KEY_MISSING';
+    throw err;
   }
 
   const model = options.model || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
   const url = buildGenerateContentUrl(model);
-
-  const requestBody = {
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            text: message,
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: options.temperature !== undefined ? options.temperature : 0.7,
-      maxOutputTokens: options.maxOutputTokens || 2048,
-    },
-  };
-
-  if (systemInstruction) {
-    requestBody.systemInstruction = {
-      parts: [
-        {
-          text: systemInstruction,
-        },
-      ],
-    };
-  }
 
   const response = await fetch(url, {
     method: 'POST',
@@ -141,8 +111,8 @@ async function generateChatResponse(message, systemInstruction, options = {}) {
       : 'AI_PROVIDER_REQUEST_FAILED';
     error.details = redactProviderErrorBody(body, {
       apiKey,
-      message,
-      systemInstruction,
+      message: options.redactPrompt,
+      systemInstruction: options.redactSystemInstruction,
     });
     throw error;
   }
@@ -171,10 +141,161 @@ async function generateChatResponse(message, systemInstruction, options = {}) {
   };
 }
 
+/**
+ * Generate chat completion response using Gemini API REST endpoint.
+ * Suitable for free tier (gemini-1.5-flash) and other Gemini models.
+ * 
+ * @param {string} message - User message
+ * @param {string} systemInstruction - System instruction/context for the advisor mode
+ * @param {object} options - Generation options (apiKey, model, temperature, etc.)
+ */
+async function generateChatResponse(message, systemInstruction, options = {}) {
+  const requestBody = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: message,
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: options.temperature !== undefined ? options.temperature : 0.7,
+      maxOutputTokens: options.maxOutputTokens || 2048,
+      ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
+      ...(options.responseSchema ? { responseSchema: options.responseSchema } : {}),
+    },
+  };
+
+  if (systemInstruction) {
+    requestBody.systemInstruction = {
+      parts: [
+        {
+          text: systemInstruction,
+        },
+      ],
+    };
+  }
+
+  return callGeminiGenerateContent(requestBody, {
+    ...options,
+    redactPrompt: message,
+    redactSystemInstruction: systemInstruction,
+  });
+}
+
+/**
+ * Send an in-memory buffer directly to Gemini multimodal generateContent with strict JSON schema output.
+ */
+async function generateStructuredMultimodalResponse({
+  buffer,
+  mimeType,
+  prompt,
+  systemInstruction,
+  responseSchema,
+  apiKey,
+  model,
+  temperature = 0.1,
+  maxOutputTokens = 1024,
+} = {}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    const error = new Error('Non-empty binary buffer is required');
+    error.code = 'AI_EMPTY_BUFFER';
+    throw error;
+  }
+
+  const requestBody = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: buffer.toString('base64'),
+            },
+          },
+          { text: prompt },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature,
+      maxOutputTokens,
+      responseMimeType: 'application/json',
+      ...(responseSchema ? { responseSchema } : {}),
+    },
+  };
+
+  if (systemInstruction) {
+    requestBody.systemInstruction = {
+      parts: [{ text: systemInstruction }],
+    };
+  }
+
+  const result = await callGeminiGenerateContent(requestBody, {
+    apiKey,
+    model,
+    redactPrompt: prompt,
+    redactSystemInstruction: systemInstruction,
+  });
+
+  try {
+    return JSON.parse(result.text);
+  } catch (_parseErr) {
+    const error = new Error('Gemini returned malformed JSON for structured output');
+    error.provider = 'gemini';
+    error.code = 'AI_PROVIDER_RESPONSE_MALFORMED';
+    throw error;
+  }
+}
+
+async function generateStructuredJson({
+  prompt,
+  systemInstruction,
+  responseSchema,
+  apiKey,
+  model,
+  temperature = 0.2,
+  maxOutputTokens = 2048,
+} = {}) {
+  const result = await generateChatResponse(prompt, systemInstruction, {
+    apiKey,
+    model,
+    temperature,
+    maxOutputTokens,
+    responseMimeType: 'application/json',
+    responseSchema,
+  });
+
+  const cleanText = String(result.text || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/, '');
+
+  try {
+    return {
+      data: JSON.parse(cleanText),
+      model: result.model,
+      _providerMeta: result._providerMeta,
+    };
+  } catch (_parseErr) {
+    const error = new Error('Gemini returned malformed JSON for structured output');
+    error.provider = 'gemini';
+    error.code = 'AI_PROVIDER_RESPONSE_MALFORMED';
+    throw error;
+  }
+}
+
 module.exports = {
   analyze,
   generateDocketFields,
   generateChatResponse,
+  generateStructuredJson,
+  generateStructuredMultimodalResponse,
   redactProviderErrorBody,
   buildGenerateContentUrl,
 };

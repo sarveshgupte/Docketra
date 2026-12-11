@@ -341,6 +341,20 @@ const firmSchema = new mongoose.Schema({
       type: mongoose.Schema.Types.Mixed,
       default: null,
     },
+    geminiFileSearchStoreId: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    drivePrecedentFolderId: {
+      type: String,
+      default: null,
+      trim: true,
+    },
+    precedentSearchEnabled: {
+      type: Boolean,
+      default: false,
+    },
   },
 
   /**
@@ -408,6 +422,14 @@ const firmSchema = new mongoose.Schema({
         default: false,
       },
       weeklyAuditDigestEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      precedentBriefsEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      aiVerificationEnabled: {
         type: Boolean,
         default: true,
       },

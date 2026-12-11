@@ -56,6 +56,7 @@ import { useDocketAttachments } from './caseDetail/useDocketAttachments';
 import { useDocketClone } from './caseDetail/useDocketClone';
 import { useDocketRetryQueue } from './caseDetail/useDocketRetryQueue';
 import { LinkedKnowledgeSection } from './caseDetail/LinkedKnowledgeSection';
+import { PrecedentBriefPanel } from '../components/docket/PrecedentBriefPanel';
 import {
   canAdminMoveAssignedDocketForUser,
   canCloneDocketByPolicy,
@@ -367,6 +368,14 @@ export const CaseDetailPage = () => {
     caseId,
   });
   const hasRealMcaDraft = Boolean(caseData?.mcaFilingDraft);
+  const isDocketApproved = useMemo(() => {
+    const lifecycle = String(caseInfo?.status || caseInfo?.state || '').toUpperCase();
+    const qc = String(caseInfo?.qcStatus || caseInfo?.qcOutcome || caseInfo?.qc?.status || '').toUpperCase();
+    const approval = String(caseInfo?.approval_stage?.status || '').toLowerCase();
+    return ['RESOLVED', 'FILED'].includes(lifecycle)
+      || ['APPROVED', 'PASSED', 'CORRECTED'].includes(qc)
+      || approval === 'approved';
+  }, [caseInfo]);
   const docketTabs = useMemo(() => {
     const tabs = [
       { name: CASE_DETAIL_TABS.OVERVIEW, label: 'Overview' },
@@ -1491,6 +1500,11 @@ export const CaseDetailPage = () => {
                     isUnassignedWorkbasket={isUnassignedWorkbasket}
                     isTerminal={isTerminalDocketLifecycle(caseInfo?.lifecycle || lifecycleStatus)}
                   />
+                  <PrecedentBriefPanel
+                    caseId={caseId}
+                    isApproved={isDocketApproved}
+                    canEdit={!isViewOnlyMode}
+                  />
                   <DocketCommentsSection
                     sectionLoading={sectionLoading.comments}
                     commentsListRef={commentsListRef}
@@ -1511,6 +1525,8 @@ export const CaseDetailPage = () => {
                 <CaseDetailAttachmentsPanel
                   caseId={caseId}
                   attachments={attachments}
+                  checklist={caseInfo?.checklist}
+                  clientName={clientName}
                   sectionLoading={sectionLoading.attachments}
                   selectedFile={selectedFile}
                   uploadingFile={uploadingFile}
