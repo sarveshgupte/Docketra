@@ -113,4 +113,17 @@ assert.ok(
   'Diagnostics page should provide a readable empty/error state.',
 );
 
+for (const routeFile of ['routes/ProtectedRoutes.jsx', 'routes/PublicRoutes.jsx', 'routes/LegacyRoutes.jsx']) {
+  const source = read(routeFile).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const jsxComponents = new Set([...source.matchAll(/<([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1]));
+  const importedNames = new Set(
+    [...source.matchAll(/import\s+(?:([A-Za-z0-9_]+)\s*(?:,\s*)?)?(?:\{([^}]+)\})?\s+from/g)]
+      .flatMap((m) => [m[1], ...(m[2] ? m[2].split(',').map((item) => item.trim().split(/\s+as\s+/).pop()) : [])])
+      .filter(Boolean),
+  );
+  const localDefs = new Set([...source.matchAll(/(?:const|function|class)\s+([A-Z][A-Za-z0-9_]*)\b/g)].map((m) => m[1]));
+  const missingImports = [...jsxComponents].filter((name) => !importedNames.has(name) && !localDefs.has(name));
+  assert.deepEqual(missingImports, [], `Missing route component imports in ${routeFile}: ${missingImports.join(', ')}`);
+}
+
 console.log('superadminScreenReliability.test.mjs passed');

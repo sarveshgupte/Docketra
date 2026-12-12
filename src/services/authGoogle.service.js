@@ -113,6 +113,8 @@ const KNOWN_BACKEND_HOSTS = [
   'cug-api.docketshq.com',
   'docketshq-api-cug-1078507569854.us-central1.run.app',
   'docketshq-api-1078507569854.us-central1.run.app',
+  'docketshq-api-cug-v2of7tewuq-uc.a.run.app',
+  'docketshq-api-v2of7tewuq-uc.a.run.app',
 ];
 
 const isLocalhost = (hostname) => (

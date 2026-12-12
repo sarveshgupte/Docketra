@@ -61,6 +61,7 @@ import {
   PlatformSettingsPage,
   DocketraIntelligencePage,
   PrecedentsPage,
+  PrecedentSearchPage,
   EodDigestsPage,
   PcsCommandCenter,
   WorkspaceSetupPage,
