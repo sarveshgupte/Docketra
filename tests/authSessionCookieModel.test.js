@@ -32,6 +32,16 @@ async function run() {
       return [{ _id: 'id-1' }];
     },
     findOne: async ({ tokenHash }) => refreshStore.get(tokenHash) || null,
+    findOneAndUpdate: async ({ tokenHash, isRevoked, expiresAt }, update) => {
+      const existing = refreshStore.get(tokenHash);
+      const minExpiresAt = expiresAt?.$gt;
+      if (!existing || existing.isRevoked !== isRevoked || (minExpiresAt && existing.expiresAt <= minExpiresAt)) {
+        return null;
+      }
+      const updated = { ...existing, ...(update?.$set || {}) };
+      refreshStore.set(tokenHash, updated);
+      return existing;
+    },
     updateMany: async () => ({ modifiedCount: 1 }),
   };
   const User = {

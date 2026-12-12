@@ -34,6 +34,14 @@ function buildService(overrides = {}) {
   const RefreshToken = {
     create: async () => {},
     findOne: async () => storedToken,
+    findOneAndUpdate: async (filter, update) => {
+      if (!storedToken) return null;
+      const now = filter?.expiresAt?.$gt || new Date();
+      if (storedToken.isRevoked || storedToken.expiresAt <= now) return null;
+      storedToken.isRevoked = true;
+      storedToken.lastUsedAt = update?.$set?.lastUsedAt || now;
+      return storedToken;
+    },
     updateMany: async () => ({ modifiedCount: 1 }),
   };
   const User = {
@@ -258,6 +266,74 @@ async function testLogoutDisconnectsSockets() {
   });
 }
 
+async function testConcurrentRefreshRotatesOnce() {
+  const storedToken = {
+    expiresAt: new Date(Date.now() + 60_000),
+    isRevoked: false,
+    userId: 'user-race',
+    firmId: 'firm-race',
+    ipAddress: '127.0.0.1',
+  };
+  const user = {
+    _id: 'user-race',
+    firmId: { toString: () => 'firm-race' },
+    defaultClientId: { toString: () => 'client-race' },
+    role: 'admin',
+    xID: 'DK-RACE',
+    status: 'active',
+  };
+  let newTokenCount = 0;
+  const RefreshToken = {
+    create: async () => { newTokenCount += 1; },
+    findOne: async () => storedToken,
+    findOneAndUpdate: async (filter, update) => {
+      const now = filter?.expiresAt?.$gt || new Date();
+      if (storedToken.isRevoked || storedToken.expiresAt <= now) return null;
+      // Flip synchronously before returning so two parallel callers cannot both claim the token.
+      storedToken.isRevoked = true;
+      storedToken.lastUsedAt = update?.$set?.lastUsedAt || now;
+      return storedToken;
+    },
+    updateMany: async () => ({ modifiedCount: 1 }),
+  };
+  const service = createAuthSessionService({
+    models: { RefreshToken, User: { findOne: async () => user } },
+    utils: {
+      isActiveStatus: () => true,
+      noteRefreshTokenFailure: async () => {},
+      noteRefreshTokenUse: async () => {},
+      logAuthAudit: async () => {},
+      getFirmSlug: async () => 'firm-race',
+      isSuperAdminRole: () => false,
+      DEFAULT_FIRM_ID: 'default-firm',
+      getSession: () => null,
+      getSuperadminEnv: () => ({ email: 'sa@example.com' }),
+      SUPERADMIN_USER_ID: () => '000000000000000000000001',
+    },
+    services: {
+      jwtService: {
+        generateRefreshToken: () => 'new-refresh-token',
+        hashRefreshToken: (token) => `hash:${token}`,
+        getRefreshTokenExpiry: () => new Date(Date.now() + 60_000),
+        getRefreshTokenExpiryMs: () => 60_000,
+        generateAccessToken: () => 'new-access-token',
+      },
+    },
+  });
+
+  const req = { headers: { cookie: 'refreshToken=race-token' }, cookies: {}, get: () => 'ua', ip: '127.0.0.1' };
+  const resA = createRes();
+  const resB = createRes();
+  await Promise.all([
+    service.refreshAccessToken(req, resA),
+    service.refreshAccessToken(req, resB),
+  ]);
+
+  const statuses = [resA.statusCode, resB.statusCode].sort();
+  assert.deepStrictEqual(statuses, [200, 401]);
+  assert.strictEqual(newTokenCount, 1);
+}
+
 async function run() {
   await testMissingCookie();
   await testInvalidToken();
@@ -269,6 +345,7 @@ async function run() {
   await testValidToken();
   await testRefreshAccessTokenIncludesDefaultClientClaim();
   await testLogoutDisconnectsSockets();
+  await testConcurrentRefreshRotatesOnce();
   console.log('authSession refreshAccessToken tests passed');
 }
 

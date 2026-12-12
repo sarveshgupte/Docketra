@@ -14,6 +14,10 @@ assert(
   'API interceptor must never trigger refresh recursion when /auth/refresh itself returns 401.'
 );
 assert(
+  apiSource.includes('activeRefreshPromise') && apiSource.includes('await refreshAuthSession()'),
+  'API interceptor must coalesce concurrent 401 refresh attempts into one in-flight /auth/refresh call.'
+);
+assert(
   apiSource.includes('refreshFailureDetected = true;'),
   'API interceptor should short-circuit after refresh failure.'
 );

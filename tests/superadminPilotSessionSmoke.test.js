@@ -52,9 +52,19 @@ function createRes(cookieJar) {
   const refreshStore = new Map();
   const originalCreate = RefreshToken.create;
   const originalFindOne = RefreshToken.findOne;
+  const originalFindOneAndUpdate = RefreshToken.findOneAndUpdate;
   const originalUpdateMany = RefreshToken.updateMany;
   RefreshToken.create = async ([doc]) => { refreshStore.set(doc.tokenHash, { ...doc, isRevoked: false, save: async function(){ refreshStore.set(doc.tokenHash, this); } }); return [doc]; };
   RefreshToken.findOne = async ({ tokenHash }) => refreshStore.get(tokenHash) || null;
+  RefreshToken.findOneAndUpdate = async ({ tokenHash, isRevoked, expiresAt }, update) => {
+    const existing = refreshStore.get(tokenHash);
+    const minExpiresAt = expiresAt?.$gt;
+    if (!existing || existing.isRevoked !== isRevoked || (minExpiresAt && existing.expiresAt <= minExpiresAt)) {
+      return null;
+    }
+    refreshStore.set(tokenHash, { ...existing, ...(update?.$set || {}) });
+    return existing;
+  };
   RefreshToken.updateMany = async () => ({ modifiedCount: 0 });
 
   try {
@@ -83,6 +93,7 @@ function createRes(cookieJar) {
   } finally {
     RefreshToken.create = originalCreate;
     RefreshToken.findOne = originalFindOne;
+    RefreshToken.findOneAndUpdate = originalFindOneAndUpdate;
     RefreshToken.updateMany = originalUpdateMany;
   }
 })().catch((error) => { console.error(error); process.exit(1); });

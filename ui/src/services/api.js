@@ -39,6 +39,19 @@ if (typeof window !== 'undefined' && !window.__docketraNavigationActivityPatched
 
 let redirecting = false;
 let refreshFailureDetected = false;
+let activeRefreshPromise = null;
+const refreshAuthSession = () => {
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      try {
+        return await api.post('/auth/refresh');
+      } finally {
+        activeRefreshPromise = null;
+      }
+    })();
+  }
+  return activeRefreshPromise;
+};
 const inFlightRequestCounts = new Map();
 const requestStartedAtById = new Map();
 const SLOW_API_THRESHOLD_MS = 900;
@@ -322,26 +335,29 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       
       try {
-        await api.post('/auth/refresh');
+        await refreshAuthSession();
         refreshFailureDetected = false;
         return api(originalRequest);
       } catch (refreshError) {
-        // Refresh failed - clear storage and redirect to login
+        // Refresh failed - clear storage and redirect to login (once for concurrent callers)
+        const alreadyHandledRefreshFailure = refreshFailureDetected;
         refreshFailureDetected = true;
         console.warn('[AUTH] Refresh failed. Resolving session as unauthenticated.', {
           refreshStatus: refreshError?.response?.status || null,
           refreshCode: refreshError?.code || refreshError?.response?.data?.code || null,
         });
-        clearAuthStorage();
-        const refreshCode = refreshError?.code || refreshError?.response?.data?.code;
-        sessionStorage.setItem(SESSION_KEYS.GLOBAL_TOAST, JSON.stringify({
-          message: refreshCode === ERROR_CODES.REFRESH_NOT_SUPPORTED
-            ? 'Your admin session has expired. Please sign in again.'
-            : 'Your session has expired. Please sign in again.',
-          type: 'info',
-          code: ERROR_CODES.AUTH_SESSION_EXPIRED,
-        }));
-        redirectToLogin();
+        if (!alreadyHandledRefreshFailure) {
+          clearAuthStorage();
+          const refreshCode = refreshError?.code || refreshError?.response?.data?.code;
+          sessionStorage.setItem(SESSION_KEYS.GLOBAL_TOAST, JSON.stringify({
+            message: refreshCode === ERROR_CODES.REFRESH_NOT_SUPPORTED
+              ? 'Your admin session has expired. Please sign in again.'
+              : 'Your session has expired. Please sign in again.',
+            type: 'info',
+            code: ERROR_CODES.AUTH_SESSION_EXPIRED,
+          }));
+          redirectToLogin();
+        }
         return Promise.reject(refreshError);
       }
     }

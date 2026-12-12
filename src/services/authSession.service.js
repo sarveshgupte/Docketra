@@ -269,6 +269,132 @@ const createAuthSessionService = (deps) => {
     return response;
   };
 
+  const rejectRefresh = async (res, {
+    status = 401,
+    body,
+    telemetry = null,
+    pilotEvent = null,
+  }) => {
+    if (telemetry) {
+      await noteRefreshTokenFailure(telemetry);
+    }
+    if (pilotEvent) {
+      logPilotEvent(pilotEvent);
+    }
+    clearAuthCookies(res);
+    return res.status(status).json(body);
+  };
+
+  const resolveRefreshTarget = async (storedToken, req, res) => {
+    const tokenScope = String(storedToken.scope || '').trim().toLowerCase();
+    if (tokenScope === 'superadmin') {
+      const superadminUserId = typeof SUPERADMIN_USER_ID === 'function'
+        ? SUPERADMIN_USER_ID()
+        : process.env.SUPERADMIN_OBJECT_ID;
+      if (!superadminUserId) {
+        await rejectRefresh(res, {
+          telemetry: { req, reason: 'refresh_not_supported' },
+          body: {
+            success: false,
+            code: 'REFRESH_NOT_SUPPORTED',
+            reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
+            message: 'Session refresh is not supported for SuperAdmin accounts',
+          },
+        });
+        return null;
+      }
+
+      return {
+        scope: 'superadmin',
+        userId: null,
+        firmId: null,
+        tokenIpAddress: storedToken.ipAddress || null,
+        accessPayload: {
+          userId: superadminUserId,
+          role: 'SUPERADMIN',
+          firmId: null,
+          firmSlug: null,
+          defaultClientId: null,
+          isSuperAdmin: true,
+        },
+        auditUser: null,
+      };
+    }
+
+    if (tokenScope && tokenScope !== 'tenant') {
+      await rejectRefresh(res, {
+        telemetry: { req, reason: 'refresh_not_supported' },
+        pilotEvent: {
+          event: 'auth_refresh_rejected',
+          severity: 'warn',
+          metadata: { reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED, route: req.originalUrl || req.url },
+        },
+        body: {
+          success: false,
+          code: 'REFRESH_NOT_SUPPORTED',
+          reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
+          message: 'Session refresh is not supported for this token scope',
+        },
+      });
+      return null;
+    }
+
+    if (!storedToken.userId || !storedToken.firmId) {
+      await rejectRefresh(res, {
+        telemetry: { req, reason: 'refresh_missing_context' },
+        body: {
+          success: false,
+          code: 'REFRESH_INVALID_SCOPE',
+          reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
+          message: 'Invalid refresh token scope',
+        },
+      });
+      return null;
+    }
+
+    const user = await User.findOne({
+      _id: storedToken.userId,
+      firmId: storedToken.firmId,
+    });
+    if (!user || !isActiveStatus(user.status)) {
+      log.info('[AUTH] Refresh rejected: user missing or inactive.', {
+        hasUser: Boolean(user),
+        userStatus: user?.status || null,
+      });
+      await rejectRefresh(res, {
+        telemetry: {
+          req,
+          userId: storedToken.userId,
+          firmId: storedToken.firmId,
+          reason: 'refresh_user_not_found',
+        },
+        body: {
+          success: false,
+          message: 'User not found or inactive',
+        },
+      });
+      return null;
+    }
+
+    const firmSlug = await getFirmSlug(user.firmId);
+    const defaultClientId = user.defaultClientId ? user.defaultClientId.toString() : undefined;
+
+    return {
+      scope: 'tenant',
+      userId: user._id,
+      firmId: user.firmId,
+      tokenIpAddress: storedToken.ipAddress || null,
+      accessPayload: {
+        userId: user._id.toString(),
+        firmId: user.firmId ? user.firmId.toString() : undefined,
+        firmSlug: firmSlug || undefined,
+        defaultClientId,
+        role: user.role,
+      },
+      auditUser: user,
+    };
+  };
+
   const refreshAccessToken = async (req, res) => {
     try {
       const refreshToken = req.cookies?.refreshToken || getCookieValue(req.headers?.cookie, 'refreshToken');
@@ -278,187 +404,95 @@ const createAuthSessionService = (deps) => {
           path: req.originalUrl || req.url,
           hasCookieHeader: Boolean(req.headers?.cookie),
         });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          reasonCode: REASON_CODES.MISSING_REFRESH_TOKEN,
-          message: 'Authentication required',
+        return rejectRefresh(res, {
+          body: {
+            success: false,
+            reasonCode: REASON_CODES.MISSING_REFRESH_TOKEN,
+            message: 'Authentication required',
+          },
         });
       }
 
       const tokenHash = jwtService.hashRefreshToken(refreshToken);
-      const storedToken = await RefreshToken.findOne({ tokenHash });
       const now = new Date();
+      // Claim and revoke the token atomically so concurrent refreshes cannot rotate the same token twice.
+      const claimedToken = await RefreshToken.findOneAndUpdate(
+        { tokenHash, isRevoked: false, expiresAt: { $gt: now } },
+        { $set: { isRevoked: true, lastUsedAt: now } },
+        { new: false }
+      );
 
-      if (!storedToken || storedToken.expiresAt <= now) {
-        log.info('[AUTH] Refresh rejected: token invalid or expired.', {
-          hasStoredToken: Boolean(storedToken),
-        });
-        await noteRefreshTokenFailure({
-          req,
-          userId: storedToken?.userId || null,
-          firmId: storedToken?.firmId || null,
-          reason: 'invalid_refresh_token',
-        });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid or expired refresh token',
-        });
-      }
-
-      if (storedToken.isRevoked) {
-        log.info('[AUTH] Refresh rejected: token already revoked.');
-        await noteRefreshTokenFailure({
-          req,
-          userId: storedToken.userId,
-          firmId: storedToken.firmId,
-          reason: 'revoked_refresh_token',
-        });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid or expired refresh token',
-        });
-      }
-
-      const tokenScope = String(storedToken.scope || '').trim().toLowerCase();
-      const isSuperAdminToken = tokenScope === 'superadmin';
-      if (isSuperAdminToken) {
-        const superadminRole = 'SUPERADMIN';
-        const superadminUserId = typeof SUPERADMIN_USER_ID === 'function'
-          ? SUPERADMIN_USER_ID()
-          : process.env.SUPERADMIN_OBJECT_ID;
-        if (!superadminUserId) {
-          await noteRefreshTokenFailure({ req, reason: 'refresh_not_supported' });
-          clearAuthCookies(res);
-          return res.status(401).json({
+      if (!claimedToken) {
+        const storedToken = await RefreshToken.findOne({ tokenHash });
+        const isRevoked = Boolean(storedToken && storedToken.expiresAt > now && storedToken.isRevoked);
+        log.info(
+          isRevoked
+            ? '[AUTH] Refresh rejected: token already revoked.'
+            : '[AUTH] Refresh rejected: token invalid or expired.',
+          isRevoked ? undefined : { hasStoredToken: Boolean(storedToken) }
+        );
+        return rejectRefresh(res, {
+          telemetry: {
+            req,
+            userId: storedToken?.userId || null,
+            firmId: storedToken?.firmId || null,
+            reason: isRevoked ? 'revoked_refresh_token' : 'invalid_refresh_token',
+          },
+          body: {
             success: false,
-            code: 'REFRESH_NOT_SUPPORTED',
-            reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
-            message: 'Session refresh is not supported for SuperAdmin accounts',
-          });
-        }
-
-        await noteRefreshTokenUse({ req, userId: null, firmId: null, tokenIpAddress: storedToken.ipAddress || null });
-        storedToken.isRevoked = true;
-        storedToken.lastUsedAt = now;
-        await storedToken.save();
-
-        const accessToken = jwtService.generateAccessToken({
-          userId: superadminUserId,
-          role: superadminRole,
-          firmId: null,
-          firmSlug: null,
-          defaultClientId: null,
-          isSuperAdmin: true,
-        });
-        const { refreshToken: newRefreshToken } = await generateAndStoreRefreshToken({
-          req,
-          userId: null,
-          firmId: null,
-          scope: 'superadmin',
-        });
-        setAuthCookies(res, { accessToken, refreshToken: newRefreshToken, refreshMaxAge: jwtService.getRefreshTokenExpiryMs() });
-        logPilotEvent({
-          event: 'auth_refresh_succeeded',
-          metadata: { scope: 'superadmin', route: req.originalUrl || req.url },
-        });
-        return res.json({ success: true, message: 'Token refreshed successfully' });
-      }
-
-      if (tokenScope && tokenScope !== 'tenant') {
-        await noteRefreshTokenFailure({ req, reason: 'refresh_not_supported' });
-        logPilotEvent({ event: 'auth_refresh_rejected', severity: 'warn', metadata: { reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED, route: req.originalUrl || req.url } });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          code: 'REFRESH_NOT_SUPPORTED',
-          reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
-          message: 'Session refresh is not supported for this token scope',
-        });
-      }
-      if (!storedToken.userId || !storedToken.firmId) {
-        await noteRefreshTokenFailure({ req, reason: 'refresh_missing_context' });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          code: 'REFRESH_INVALID_SCOPE',
-          reasonCode: REASON_CODES.REFRESH_NOT_SUPPORTED,
-          message: 'Invalid refresh token scope',
+            message: 'Invalid or expired refresh token',
+          },
         });
       }
 
-      const user = await User.findOne({
-        _id: storedToken.userId,
-        firmId: storedToken.firmId,
-      });
-
-      if (!user || !isActiveStatus(user.status)) {
-        log.info('[AUTH] Refresh rejected: user missing or inactive.', {
-          hasUser: Boolean(user),
-          userStatus: user?.status || null,
-        });
-        await noteRefreshTokenFailure({
-          req,
-          userId: storedToken.userId,
-          firmId: storedToken.firmId,
-          reason: 'refresh_user_not_found',
-        });
-        clearAuthCookies(res);
-        return res.status(401).json({
-          success: false,
-          message: 'User not found or inactive',
-        });
+      const target = await resolveRefreshTarget(claimedToken, req, res);
+      if (!target) {
+        return res;
       }
 
       await noteRefreshTokenUse({
         req,
-        userId: storedToken.userId,
-        firmId: storedToken.firmId,
-        tokenIpAddress: storedToken.ipAddress || null,
+        userId: target.userId,
+        firmId: target.firmId,
+        tokenIpAddress: target.tokenIpAddress,
       });
 
-      storedToken.isRevoked = true;
-      storedToken.lastUsedAt = now;
-      await storedToken.save();
-
-      const firmSlug = await getFirmSlug(user.firmId);
-      const defaultClientId = user.defaultClientId ? user.defaultClientId.toString() : undefined;
-
-      const newAccessToken = jwtService.generateAccessToken({
-        userId: user._id.toString(),
-        firmId: user.firmId ? user.firmId.toString() : undefined,
-        firmSlug: firmSlug || undefined,
-        defaultClientId,
-        role: user.role,
-      });
-
+      const accessToken = jwtService.generateAccessToken(target.accessPayload);
       const { refreshToken: newRefreshToken } = await generateAndStoreRefreshToken({
         req,
-        userId: user._id,
-        firmId: user.firmId,
-        scope: 'tenant',
+        userId: target.userId,
+        firmId: target.firmId,
+        scope: target.scope,
       });
 
       setAuthCookies(res, {
-        accessToken: newAccessToken,
+        accessToken,
         refreshToken: newRefreshToken,
         refreshMaxAge: jwtService.getRefreshTokenExpiryMs(),
       });
 
-      await logAuthAudit({
-        xID: user.xID,
-        firmId: user.firmId,
-        userId: user._id,
-        actionType: 'TokenRefreshed',
-        description: 'Access token refreshed successfully',
-        performedBy: user.xID,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-      });
+      if (target.auditUser) {
+        await logAuthAudit({
+          xID: target.auditUser.xID,
+          firmId: target.auditUser.firmId,
+          userId: target.auditUser._id,
+          actionType: 'TokenRefreshed',
+          description: 'Access token refreshed successfully',
+          performedBy: target.auditUser.xID,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+        });
+      }
 
-      logPilotEvent({ event: 'auth_refresh_succeeded', metadata: { firmId: user.firmId, userId: user._id, route: req.originalUrl || req.url } });
+      logPilotEvent({
+        event: 'auth_refresh_succeeded',
+        metadata: {
+          ...(target.scope === 'superadmin'
+            ? { scope: 'superadmin' }
+            : { firmId: target.firmId, userId: target.userId }),
+          route: req.originalUrl || req.url,
+        },
+      });
       return res.json({
         success: true,
         message: 'Token refreshed successfully',

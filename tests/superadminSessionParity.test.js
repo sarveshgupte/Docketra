@@ -37,6 +37,7 @@ async function run() {
   const refreshStore = new Map();
   const originalCreate = RefreshToken.create;
   const originalFindOne = RefreshToken.findOne;
+  const originalFindOneAndUpdate = RefreshToken.findOneAndUpdate;
   const originalUpdateMany = RefreshToken.updateMany;
 
   RefreshToken.create = async ([doc]) => {
@@ -44,6 +45,15 @@ async function run() {
     return [doc];
   };
   RefreshToken.findOne = async ({ tokenHash }) => refreshStore.get(tokenHash) || null;
+  RefreshToken.findOneAndUpdate = async ({ tokenHash, isRevoked, expiresAt }, update) => {
+    const existing = refreshStore.get(tokenHash);
+    const minExpiresAt = expiresAt?.$gt;
+    if (!existing || existing.isRevoked !== isRevoked || (minExpiresAt && existing.expiresAt <= minExpiresAt)) {
+      return null;
+    }
+    refreshStore.set(tokenHash, { ...existing, ...(update?.$set || {}) });
+    return existing;
+  };
   RefreshToken.updateMany = async () => ({ modifiedCount: 0 });
 
   try {
@@ -110,6 +120,7 @@ async function run() {
   } finally {
     RefreshToken.create = originalCreate;
     RefreshToken.findOne = originalFindOne;
+    RefreshToken.findOneAndUpdate = originalFindOneAndUpdate;
     RefreshToken.updateMany = originalUpdateMany;
   }
 }
