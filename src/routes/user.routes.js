@@ -44,7 +44,7 @@ router.patch('/:xID/status', authorizeFirmPermission('USER_MANAGE'), userWriteLi
 // DELETE /api/users/:id - Deactivate user
 
 router.patch('/:id/role', requirePrimaryAdmin, userWriteLimiter, patchUserRole);
-router.patch('/:id/reporting', requirePrimaryAdmin, userWriteLimiter, patchUserReporting);
+router.patch('/:id/reporting', authorizeFirmPermission('USER_MANAGE'), userWriteLimiter, patchUserReporting);
 
 router.delete('/:id', requirePrimaryAdmin, authorizeFirmPermission('USER_MANAGE'), userWriteLimiter, deleteUser);
 

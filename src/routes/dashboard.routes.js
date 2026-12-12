@@ -12,6 +12,9 @@ const {
   getApprovalQueues,
   remindApproval,
   trackOnboardingEvent,
+  getEodDigestEligibility,
+  getEodDigests,
+  generateEodDigest,
 } = require('../controllers/dashboard.controller');
 const {
   listComplianceTemplates,
@@ -39,5 +42,8 @@ router.post('/compliance-generation/preview', userWriteLimiter, previewComplianc
 router.post('/compliance-generation/run', userWriteLimiter, runComplianceGeneration);
 router.get('/onboarding-progress', userReadLimiter, getOnboardingProgress);
 router.post('/onboarding-event', userReadLimiter, trackOnboardingEvent);
+router.get('/eod-digests/eligibility', userReadLimiter, getEodDigestEligibility);
+router.get('/eod-digests', userReadLimiter, getEodDigests);
+router.post('/eod-digests/generate', userWriteLimiter, generateEodDigest);
 
 module.exports = router;

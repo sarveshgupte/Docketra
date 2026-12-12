@@ -2,6 +2,7 @@ import { Modal } from '../../../components/common/Modal';
 import { FormLabel } from '../../../components/common/FormLabel';
 import { Badge } from '../../../components/common/Badge';
 import { Button } from '../../../components/common/Button';
+import { Select } from '../../../components/common/Select';
 
 const toggleInArray = (value, values = []) => (
   values.includes(value) ? values.filter((id) => id !== value) : [...values, value]
@@ -31,7 +32,27 @@ export const UserAccessModal = ({
   onSave,
   saving,
   workbasketLoadWarning,
-}) => (
+  firmUsers = [],
+  reportsToDraft = '',
+  setReportsToDraft,
+}) => {
+  const selectedId = String(selectedUser?._id || selectedUser?.id || '');
+  const reportingOptions = [
+    { value: '', label: 'Default (Role Hierarchy)' },
+    ...firmUsers
+      .filter((u) => (
+        u
+        && String(u._id || u.id || '') !== selectedId
+        && u.isActive !== false
+        && !['disabled', 'suspended', 'deleted'].includes(String(u.status || '').toLowerCase())
+      ))
+      .map((u) => ({
+        value: String(u._id || u.id),
+        label: `${u.name || u.email || u.xID} (${u.xID || u.role})`,
+      })),
+  ];
+
+  return (
   <Modal isOpen={isOpen} onClose={onClose} title={`User Access & Workbasket Mapping${selectedUser ? ` — ${selectedUser.name}` : ''}`}>
     <div className="admin__create-form">
       <div className="text-sm text-gray-600">Select workbaskets and clients for this user. At least one workbasket is required.</div>
@@ -83,6 +104,19 @@ export const UserAccessModal = ({
           Leave blank to use default category/subcategory rates. Specify 100% to send all resolved cases to QC (e.g. for trainees), or a lower rate (e.g. 10%) for experienced team members.
         </p>
       </div>
+
+      {!isPrimaryAdminTarget && setReportsToDraft ? (
+        <div className="space-y-1">
+          <Select
+            label="Reports To"
+            value={reportsToDraft || ''}
+            disabled={!canManageClientAccess || isPrimaryAdminTarget}
+            onChange={(e) => setReportsToDraft(e.target.value)}
+            options={reportingOptions}
+            helpText="Customize reporting line without changing the user role."
+          />
+        </div>
+      ) : null}
 
       <FormLabel>Client access</FormLabel>
       {!canManageClientAccess || isPrimaryAdminTarget ? <div className="text-xs text-gray-600">{isPrimaryAdminTarget ? 'Primary Admin always has all-client access.' : 'You do not have permission to change client access.'}</div> : null}
@@ -185,4 +219,5 @@ export const UserAccessModal = ({
       </div>
     </div>
   </Modal>
-);
+  );
+};

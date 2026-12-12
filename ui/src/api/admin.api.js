@@ -43,6 +43,7 @@ export const adminApi = {
     'Failed to update user workbasket access'
   ),
   updateUserHierarchy: (id, payload) => request((http) => http.patch(`/admin/users/${id}/hierarchy`, payload), 'Failed to update hierarchy'),
+  updateUserReporting: (id, payload) => request((http) => http.patch(`/users/${id}/reporting`, payload), 'Failed to update reporting manager'),
   getFirmSettings: () => request((http) => http.get('/admin/firm-settings'), 'Failed to load firm settings'),
   getFirmSettingsActivity: (params = {}) => request((http) => http.get('/admin/firm-settings/activity', { params }), 'Failed to load admin settings activity'),
   getSettingsAudit: (params = {}) => request((http) => http.get('/admin/settings/audit', { params }), 'Failed to load settings audit'),

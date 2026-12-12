@@ -77,6 +77,8 @@ const startBackgroundSchedules = () => {
   storageBackupService.scheduleNightlyBackups();
   const { scheduleWeeklyAuditDigest } = require('./weeklyAuditDigest.service');
   scheduleWeeklyAuditDigest();
+  const { scheduleEodDigest } = require('./eodDigest.service');
+  scheduleEodDigest();
   const { processDocketDueNotifications, processFirmCalendarReminders } = require('./docketDueNotification.service');
   const dueNotificationsIntervalMs = Math.max(5 * 60 * 1000, Number(process.env.DOCKET_DUE_NOTIFICATION_INTERVAL_MS || 60 * 60 * 1000));
   setInterval(() => {

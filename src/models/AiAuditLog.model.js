@@ -17,7 +17,7 @@ const aiAuditLogSchema = new mongoose.Schema({
     type: String,
     required: true,
     trim: true,
-    enum: ['documentAnalysis', 'docketDrafting', 'routingSuggestions', 'other'],
+    enum: ['documentAnalysis', 'docketDrafting', 'routingSuggestions', 'eod_digest', 'other'],
     index: true,
   },
   provider: {

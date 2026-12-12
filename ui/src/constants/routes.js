@@ -51,6 +51,7 @@ export const ROUTES = {
   QC_QUEUE: (firmSlug) => `/app/firm/${firmSlug}/qc-queue`,
   QC_WORKBASKET_DETAIL: (firmSlug, workbasketId) => `/app/firm/${firmSlug}/qc-workbaskets/${workbasketId}`,
   ADMIN_REPORTS: (firmSlug) => `/app/firm/${firmSlug}/admin/reports`,
+  EOD_DIGESTS: (firmSlug) => `/app/firm/${firmSlug}/eod-digests`,
   CMS: (firmSlug) => `/app/firm/${firmSlug}/cms`,
   COMPANY_BRAIN: (firmSlug) => `/app/firm/${firmSlug}/company-brain`,
   PRECEDENT_SEARCH: (firmSlug) => `/app/firm/${firmSlug}/precedent-search`,

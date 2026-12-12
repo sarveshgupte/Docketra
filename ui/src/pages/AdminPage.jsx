@@ -177,6 +177,7 @@ export const AdminPage = () => {
   const [selectedClient, setSelectedClient] = useState(null);
   const [selectedUserForAccess, setSelectedUserForAccess] = useState(null);
   const [traineeShieldDraft, setTraineeShieldDraft] = useState(null);
+  const [reportsToDraft, setReportsToDraft] = useState('');
   const [showTraineeShieldOtpModal, setShowTraineeShieldOtpModal] = useState(false);
   const [pendingShieldTarget, setPendingShieldTarget] = useState(null);
   const [sendingShieldOtp, setSendingShieldOtp] = useState(false);
@@ -224,6 +225,7 @@ export const AdminPage = () => {
     email: '',
     role: '',
     department: '',
+    reportsTo: '',
     teamIds: [],
     assignQcWorkbaskets: false,
     qcSamplingRate: null,
@@ -474,6 +476,7 @@ export const AdminPage = () => {
       const normalizedRole = String(newUser.role || '').trim().toUpperCase();
       const createUserPayload = {
         ...newUser,
+        reportsTo: newUser.reportsTo || null,
         role: ['EMPLOYEE', 'USER', 'STAFF'].includes(normalizedRole) ? 'USER' : normalizedRole,
       };
       const response = await adminApi.createUser(createUserPayload);
@@ -483,7 +486,7 @@ export const AdminPage = () => {
         setUserSectionMessage(`User invite sent to ${newUser.email}.`);
         setShowCreateModal(false);
         setNewUser({
-          name: '', email: '', role: '', department: '', teamIds: [], assignQcWorkbaskets: false, qcSamplingRate: null,
+          name: '', email: '', role: '', department: '', reportsTo: '', teamIds: [], assignQcWorkbaskets: false, qcSamplingRate: null,
         });
         await Promise.all([loadAdminStats(), loadAdminData()]);
       } else {
@@ -674,6 +677,7 @@ export const AdminPage = () => {
 
     setSelectedUserForAccess(user);
     setTraineeShieldDraft(user.traineeLaptopShield !== undefined ? user.traineeLaptopShield : null);
+    setReportsToDraft(String(user.reportsTo || user.reportsToUserId || user.managerId || ''));
     setQcSamplingRateDraft(user.qcSamplingRate !== undefined && user.qcSamplingRate !== null ? user.qcSamplingRate : null);
     const userClientAccess = Array.isArray(user.clientAccess) ? user.clientAccess.map((id) => String(id)) : [];
     const selectedClientIds = loadedClients
@@ -750,10 +754,27 @@ export const AdminPage = () => {
         return;
       }
 
+      const initialReportsTo = String(targetUser.reportsTo || targetUser.reportsToUserId || targetUser.managerId || '');
+      if (canManageClientAccess && !isPrimaryAdminTarget && String(reportsToDraft || '') !== initialReportsTo) {
+        try {
+          const reportingRes = await adminApi.updateUserReporting(targetUser._id || targetUser.id || targetUser.xID, {
+            reportsTo: reportsToDraft ? reportsToDraft : null,
+          });
+          if (!reportingRes?.success) {
+            showToast(reportingRes?.message || 'Access saved, but reporting line update failed. Please retry.', 'error');
+            return;
+          }
+        } catch (reportingError) {
+          showToast(reportingError.response?.data?.message || 'Access saved, but reporting line update failed. Please retry.', 'error');
+          return;
+        }
+      }
+
       showToast('User settings and access updated successfully', 'success');
       setShowAccessModal(false);
       setSelectedUserForAccess(null);
       setTraineeShieldDraft(null);
+      setReportsToDraft('');
       setSelectedWorkbasketDraft([]);
       setClientAccessModeDraft('ALL');
       setQcSamplingRateDraft(null);
@@ -1895,6 +1916,7 @@ export const AdminPage = () => {
         primaryWorkbaskets={primaryWorkbaskets}
         qcOnlyWorkbaskets={qcOnlyWorkbaskets}
         workbasketLoadWarning={workbasketLoadWarning}
+        firmUsers={users}
       />
 
       <UserAccessModal
@@ -1905,8 +1927,12 @@ export const AdminPage = () => {
           setRestrictedClientDraft([]);
           setSelectedWorkbasketDraft([]);
           setQcSamplingRateDraft(null);
+          setReportsToDraft('');
         }}
         selectedUser={selectedUserForAccess}
+        firmUsers={users}
+        reportsToDraft={reportsToDraft}
+        setReportsToDraft={setReportsToDraft}
         primaryWorkbaskets={primaryWorkbaskets}
         qcOnlyWorkbaskets={qcOnlyWorkbaskets}
         selectedWorkbasketDraft={selectedWorkbasketDraft}

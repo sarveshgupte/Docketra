@@ -1854,6 +1854,7 @@ const toHierarchyUserNode = (user) => ({
   primaryAdminId: normalizeId(user.primaryAdminId),
   adminId: normalizeId(user.adminId),
   managerId: normalizeId(user.managerId),
+  reportsTo: normalizeId(user.reportsTo || user.reportsToUserId || user.managerId),
 });
 
 const resolveHierarchyFirmFilter = async (req) => {
@@ -1897,7 +1898,7 @@ const getHierarchyTree = async (req, res) => {
       firmId: firmFilter,
       status: { $ne: 'deleted' },
     })
-      .select('_id xID name email role department phoneNumber status isActive isPrimaryAdmin primaryAdminId adminId managerId')
+      .select('_id xID name email role department phoneNumber status isActive isPrimaryAdmin primaryAdminId adminId managerId reportsTo reportsToUserId')
       .lean();
 
     const primaryAdminDoc = users.find((user) => normalizeHierarchyRole(user.role) === 'PRIMARY_ADMIN' && String(user._id) === String(req.user?._id))

@@ -2072,7 +2072,7 @@ const updateProfile = async (req, res) => {
 const createUser = async (req, res) => {
   try {
     const {
-      name, role, allowedCategories, email, teamIds, department, assignQcWorkbaskets,
+      name, role, allowedCategories, email, teamIds, department, assignQcWorkbaskets, reportsTo,
     } = req.body;
     
     // Prevent creation of SUPER_ADMIN users
@@ -2296,6 +2296,33 @@ const createUser = async (req, res) => {
     let primaryAdminId = normalizeId(req.body?.primaryAdminId) || requesterPrimaryAdminId;
     let adminId = normalizeId(req.body?.adminId) || null;
     let managerId = normalizeId(req.body?.managerId) || null;
+    const requestedReportsTo = normalizeId(reportsTo) || null;
+    let resolvedReportsTo = null;
+
+    if (requestedReportsTo) {
+      if (!mongoose.Types.ObjectId.isValid(requestedReportsTo)) {
+        return res.status(400).json({
+          success: false,
+          message: 'reportsTo must be a valid user id',
+        });
+      }
+      const supervisor = await applySessionToQuery(
+        User.findOne({
+          _id: requestedReportsTo,
+          firmId: admin.firmId,
+          status: { $nin: ['deleted', 'disabled', 'suspended'] },
+          isActive: { $ne: false },
+        }).select('_id'),
+        session
+      );
+      if (!supervisor) {
+        return res.status(400).json({
+          success: false,
+          message: 'Selected reporting manager must be an active user in the same firm',
+        });
+      }
+      resolvedReportsTo = supervisor._id;
+    }
 
     if (inviterRole !== 'PRIMARY_ADMIN') {
       primaryAdminId = requesterPrimaryAdminId;
@@ -2343,6 +2370,8 @@ const createUser = async (req, res) => {
       primaryAdminId,
       adminId,
       managerId,
+      reportsTo: resolvedReportsTo,
+      reportsToUserId: resolvedReportsTo || managerId || null,
       allowedCategories: allowedCategories || [],
       teamId: membership.teamId ? new mongoose.Types.ObjectId(membership.teamId) : null,
       teamIds: finalTeamIds,

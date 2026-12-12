@@ -528,6 +528,13 @@ const userSchema = new mongoose.Schema({
     index: true,
   },
 
+  reportsTo: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true,
+  },
+
   reportsToUserId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

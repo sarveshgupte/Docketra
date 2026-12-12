@@ -34,6 +34,7 @@ const mapUserResponse = (user) => {
     primaryAdminId: user.primaryAdminId ?? null,
     adminId: user.adminId ?? null,
     managerId: user.managerId ?? null,
+    reportsTo: user.reportsTo ?? user.reportsToUserId ?? user.managerId ?? null,
     teamId: user.teamId ?? null,
     teamIds: Array.isArray(user.teamIds) ? user.teamIds : (user.teamId ? [user.teamId] : []),
     defaultClientId: user.defaultClientId ?? null,

@@ -103,6 +103,7 @@ export const DataStorageMapPage = lazyPage(() => import('../pages/DataStorageMap
 export const StorageOAuthSuccessPage = lazyPage(() => import('../pages/StorageOAuthSuccessPage'), 'StorageOAuthSuccessPage');
 export const AiSettingsPage = lazyPage(() => import('../pages/AiSettingsPage'), 'AiSettingsPage');
 export const PrecedentSearchPage = lazyPage(() => import('../pages/PrecedentSearchPage'), 'PrecedentSearchPage');
+export const EodDigestsPage = lazyPage(() => import('../pages/EodDigestsPage'), 'EodDigestsPage');
 export const PlatformDashboard = lazyPage(() => import('../pages/SuperadminDashboard'), 'SuperadminDashboard');
 export const FirmsManagement = lazyPage(() => import('../pages/FirmsManagement'), 'FirmsManagement');
 export const SuperadminOnboardingInsightsPage = lazyPage(() => import('../pages/SuperadminOnboardingInsightsPage'), 'SuperadminOnboardingInsightsPage');

@@ -19,7 +19,19 @@ export const CreateUserModal = ({
   primaryWorkbaskets,
   qcOnlyWorkbaskets,
   workbasketLoadWarning,
-}) => (
+  firmUsers = [],
+}) => {
+  const reportingOptions = [
+    { value: '', label: 'Default (Role Hierarchy)' },
+    ...firmUsers
+      .filter((u) => u && u.isActive !== false && !['disabled', 'suspended', 'deleted'].includes(String(u.status || '').toLowerCase()))
+      .map((u) => ({
+        value: String(u._id || u.id),
+        label: `${u.name || u.email || u.xID} (${u.xID || u.role})`,
+      })),
+  ];
+
+  return (
   <Modal isOpen={isOpen} onClose={onClose} title="Create New User">
     <form onSubmit={onSubmit} className="admin__create-form">
       <div className="space-y-1">
@@ -47,6 +59,14 @@ export const CreateUserModal = ({
       </ul>
 
       <Input label="Department" type="text" value={newUser.department} onChange={(e) => setNewUser({ ...newUser, department: e.target.value })} placeholder="e.g., Operations" />
+
+      <Select
+        label="Reports To (Optional)"
+        value={newUser.reportsTo || ''}
+        onChange={(e) => setNewUser({ ...newUser, reportsTo: e.target.value })}
+        options={reportingOptions}
+        helpText="Customize reporting manager for EOD Digests without changing role."
+      />
       
       <div className="space-y-1">
         <label className="block text-sm font-medium text-gray-800">QC Sampling Rate Override (Optional)</label>
@@ -116,4 +136,5 @@ export const CreateUserModal = ({
       </div>
     </form>
   </Modal>
-);
+  );
+};

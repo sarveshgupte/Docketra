@@ -18,6 +18,9 @@ const DEFAULT_FIRM_CONFIG = {
   restrictTraineeDownloads: false,
   precedentBriefsEnabled: true,
   aiVerificationEnabled: true,
+  eodDigestEnabled: true,
+  eodDigestTime: '19:00',
+  skipWeekends: true,
   mcaGateway: {
     provider: 'sandbox',
     apiKey: '',

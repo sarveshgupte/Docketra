@@ -61,6 +61,7 @@ import {
   PlatformSettingsPage,
   DocketraIntelligencePage,
   PrecedentsPage,
+  EodDigestsPage,
   PcsCommandCenter,
   WorkspaceSetupPage,
 } from './lazyPages';
@@ -647,6 +648,14 @@ export const ProtectedRoutes = () => (
               <DetailedReports />
             </ProtectedRoute>
             </PilotRouteGate>
+          )}
+        />
+        <Route
+          path="eod-digests"
+          element={(
+            <ProtectedRoute>
+              <EodDigestsPage />
+            </ProtectedRoute>
           )}
         />
         <Route path="*" element={<NotFoundPage />} />

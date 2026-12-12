@@ -88,6 +88,9 @@ const firmSettingsBody = z.object({
     weeklyAuditDigestEnabled: z.boolean().optional(),
     precedentBriefsEnabled: z.boolean().optional(),
     aiVerificationEnabled: z.boolean().optional(),
+    eodDigestEnabled: z.boolean().optional(),
+    eodDigestTime: z.string().trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+    skipWeekends: z.boolean().optional(),
     mcaGateway: z.object({
       provider: z.enum(['sandbox', 'surepass', 'karza', 'signzy']).optional(),
       apiKey: z.string().trim().max(500).optional(),

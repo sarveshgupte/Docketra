@@ -12,6 +12,7 @@ import { StatusIsland } from '../kokonutui';
 import api from '../../services/api';
 import { clientApi } from '../../api/client.api';
 import { caseApi } from '../../api/case.api';
+import { dashboardApi } from '../../api/dashboard.api';
 import { useToast } from '../../hooks/useToast';
 import { isShortcutAllowedTarget } from '../../utils/keyboardShortcuts';
 import { isNavItemActiveWithLocation, resolveNavContextLocation } from '../../utils/navActive';
@@ -147,6 +148,7 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
   const [searchError, setSearchError] = useState('');
   const [searchResults, setSearchResults] = useState(EMPTY_SEARCH_RESULTS);
   const [clientDirectory, setClientDirectory] = useState([]);
+  const [eodDigestEligible, setEodDigestEligible] = useState(false);
   const { pathname, search: locationSearch } = useLocation();
   const navigate = useNavigate();
   const { firmSlug } = useParams();
@@ -171,9 +173,34 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
           : 'MANAGED';
   const hasQcQueueAccess = hasAdminAccess || (Array.isArray(user?.qcWorkbaskets) && user.qcWorkbaskets.length > 0);
   const linkedWorkbasketIds = useMemo(() => getUserLinkedWorkbasketIds(user), [user]);
+
+  useEffect(() => {
+    if (!user?._id && !user?.xID) {
+      setEodDigestEligible(false);
+      return;
+    }
+    let cancelled = false;
+    dashboardApi.getEodDigestEligibility()
+      .then((res) => {
+        if (!cancelled && res?.success) {
+          setEodDigestEligible(Boolean(res?.data?.eligible));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEodDigestEligible(false);
+      });
+    return () => { cancelled = true; };
+  }, [user?._id, user?.xID]);
+
   const navSections = useMemo(
-    () => getPlatformNavigation(firmSlug, { role, permissions: user?.permissions, workbaskets: user?.workbaskets, qcWorkbaskets: user?.qcWorkbaskets }),
-    [firmSlug, role, user?.permissions, user?.workbaskets, user?.qcWorkbaskets]
+    () => getPlatformNavigation(firmSlug, {
+      role,
+      permissions: user?.permissions,
+      workbaskets: user?.workbaskets,
+      qcWorkbaskets: user?.qcWorkbaskets,
+      eodDigestEligible,
+    }),
+    [firmSlug, role, user?.permissions, user?.workbaskets, user?.qcWorkbaskets, eodDigestEligible]
   );
   const userName = user?.name || user?.xID || 'User';
   const navLocation = useMemo(
@@ -366,7 +393,7 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
 
   const commandSections = useMemo(() => {
     const navigationItems = [
-      ...getPlatformDestinationCommands(firmSlug, { role, permissions: user?.permissions }).map((item) => ({
+      ...getPlatformDestinationCommands(firmSlug, { role, permissions: user?.permissions, eodDigestEligible }).map((item) => ({
         id: item.id,
         label: item.label,
         description: item.description,
@@ -439,7 +466,7 @@ export const PlatformShell = ({ moduleLabel, title, subtitle, actions, children 
     }
 
     return sections;
-  }, [firmSlug, role, openRoute, searchResults, hasAdminAccess, hasQcQueueAccess, commandQuery, canPullDocketToWorklist, pullDocketToWorklist]);
+  }, [firmSlug, role, openRoute, searchResults, hasAdminAccess, hasQcQueueAccess, commandQuery, canPullDocketToWorklist, pullDocketToWorklist, eodDigestEligible]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {

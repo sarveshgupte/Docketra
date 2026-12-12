@@ -39,4 +39,10 @@ export const dashboardApi = {
     request((api) => api.get('/dashboard/onboarding-progress'), 'Failed to load onboarding progress'),
   trackOnboardingEvent: async (payload) =>
     request((api) => api.post('/dashboard/onboarding-event', payload), 'Failed to record onboarding event'),
+  getEodDigestEligibility: async () =>
+    request((api) => api.get('/dashboard/eod-digests/eligibility'), 'Failed to check EOD digest access'),
+  getEodDigests: async ({ scope = 'DIRECT', dateKey } = {}) =>
+    request((api) => api.get('/dashboard/eod-digests', { params: compactParams({ scope, dateKey }) }), 'Failed to load EOD digests'),
+  generateEodDigest: async ({ scope = 'DIRECT', sendEmail = false } = {}) =>
+    request((api) => api.post('/dashboard/eod-digests/generate', { scope, sendEmail }), 'Failed to generate EOD digest'),
 };

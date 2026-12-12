@@ -121,6 +121,16 @@ const featureRows = [
     helpText: 'Automatically verify client drop uploads against legal name, PAN/CIN, and checklist requirements in memory.',
   },
   {
+    name: 'eodDigestEnabled',
+    label: 'Send daily EOD manager digest',
+    helpText: 'Deliver end-of-day activity metrics and readable team summaries to managers with direct reports.',
+  },
+  {
+    name: 'skipWeekends',
+    label: 'Skip Saturday and Sunday EOD digests',
+    helpText: 'Pause scheduled EOD digest emails on weekends (IST).',
+  },
+  {
     name: 'precedentBriefsEnabled',
     label: 'Auto-Generate Precedent Briefs',
     helpText: 'Automatically summarize execution steps, checker lessons, and Drive links whenever a checker approves a docket.',
@@ -706,6 +716,11 @@ export const FirmSettingsPage = () => {
       restrictTraineeDownloads: Boolean(config.restrictTraineeDownloads),
       aiVerificationEnabled: config.aiVerificationEnabled !== false,
       precedentBriefsEnabled: config.precedentBriefsEnabled !== false,
+      eodDigestEnabled: config.eodDigestEnabled !== false,
+      eodDigestTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(config.eodDigestTime || '').trim())
+        ? String(config.eodDigestTime).trim()
+        : (firmDefaults.eodDigestTime || '19:00'),
+      skipWeekends: config.skipWeekends !== false,
       mcaGateway: {
         provider: config.mcaGateway?.provider || 'sandbox',
         apiKey: typeof config.mcaGateway?.apiKey === 'string' ? config.mcaGateway.apiKey.trim() : '',
@@ -1399,6 +1414,30 @@ export const FirmSettingsPage = () => {
                       name={row.name}
                     />
                   ))}
+                  {config.eodDigestEnabled !== false ? (
+                    <div className="mt-4 flex flex-col gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <label htmlFor="eodDigestTimeInput" className="text-sm font-medium text-slate-900">
+                          EOD Digest Delivery Time (IST)
+                        </label>
+                        <p className="text-xs text-slate-500">
+                          Scheduled daily cutoff window in Indian Standard Time (24-hour HH:MM).
+                        </p>
+                      </div>
+                      <input
+                        id="eodDigestTimeInput"
+                        name="eodDigestTime"
+                        type="time"
+                        value={config.eodDigestTime || '19:00'}
+                        onChange={(event) => {
+                          setSaveMessage({ type: '', text: '' });
+                          setConfig((prev) => ({ ...prev, eodDigestTime: event.target.value || '19:00' }));
+                          setHasUnsavedChanges(true);
+                        }}
+                        className="w-32 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
+                      />
+                    </div>
+                  ) : null}
                 </Card>
               </div>
             )}

@@ -8,6 +8,7 @@ import { getRecoveryPayload } from '../../utils/errorRecovery';
 import { usePlatformReportsMetricsQuery } from '../../hooks/usePlatformDataQueries';
 import { useAuth } from '../../hooks/useAuth';
 import { docketEffortApi } from '../../api/docketEffort.api';
+import { dashboardApi } from '../../api/dashboard.api';
 
 export const PlatformReportsPage = () => {
   const { firmSlug } = useParams();
@@ -26,6 +27,19 @@ export const PlatformReportsPage = () => {
   const [profitabilityReport, setProfitabilityReport] = useState(null);
   const [profitabilityReportLoading, setProfitabilityReportLoading] = useState(false);
   const [activeReportTab, setActiveReportTab] = useState('budget'); // 'budget' | 'clients' | 'variance'
+  const [canAccessEodDigests, setCanAccessEodDigests] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    dashboardApi.getEodDigestEligibility()
+      .then((res) => {
+        if (!cancelled && res?.success) {
+          setCanAccessEodDigests(Boolean(res?.data?.eligible));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -157,6 +171,11 @@ export const PlatformReportsPage = () => {
       subtitle="Executive turnaround velocity, statutory SLA compliance, and firm profitability"
       actions={(
         <div className="reports-header-actions">
+          {canAccessEodDigests ? (
+            <Link to={ROUTES.EOD_DIGESTS(firmSlug)} className="reports-head-btn">
+              EOD Digests
+            </Link>
+          ) : null}
           <Link to={`/app/firm/${firmSlug}/admin/reports/detailed`} className="reports-head-btn">
             Detailed Register →
           </Link>

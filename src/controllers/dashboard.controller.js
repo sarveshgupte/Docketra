@@ -4,6 +4,7 @@ const { getRedisClient } = require('../config/redis');
 const log = require('../utils/log');
 const onboardingProgressService = require('../services/onboardingProgress.service');
 const onboardingAnalyticsService = require('../services/onboardingAnalytics.service');
+const eodDigestService = require('../services/eodDigest.service');
 const { hasFirmRoleAtLeast } = require('../utils/role.utils');
 
 const DASHBOARD_TTL_SECONDS = 30;
@@ -324,6 +325,60 @@ const trackOnboardingEvent = async (req, res) => {
   }
 };
 
+const getEodDigestEligibility = async (req, res) => {
+  try {
+    assertFirmContext(req);
+    const data = await eodDigestService.getManagerEligibility({
+      firmId: req.user.firmId,
+      user: req.user,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return res.status(Number(error?.statusCode || 500)).json({
+      success: false,
+      message: error?.message || 'Failed to check EOD digest eligibility',
+    });
+  }
+};
+
+const getEodDigests = async (req, res) => {
+  try {
+    assertFirmContext(req);
+    const data = await eodDigestService.getEodDigestsForViewer({
+      firmId: req.user.firmId,
+      user: req.user,
+      scope: req.query?.scope || 'DIRECT',
+      dateKey: req.query?.dateKey || null,
+      autoGenerateToday: true,
+    });
+    return res.json({ success: true, data });
+  } catch (error) {
+    return res.status(Number(error?.statusCode || 500)).json({
+      success: false,
+      message: error?.message || 'Failed to load EOD digests',
+    });
+  }
+};
+
+const generateEodDigest = async (req, res) => {
+  try {
+    assertFirmContext(req);
+    const data = await eodDigestService.getEodDigestsForViewer({
+      firmId: req.user.firmId,
+      user: req.user,
+      scope: req.body?.scope || 'DIRECT',
+      forceRegenerate: true,
+      sendEmail: Boolean(req.body?.sendEmail),
+    });
+    return res.json({ success: true, data: data.currentDigest });
+  } catch (error) {
+    return res.status(Number(error?.statusCode || 500)).json({
+      success: false,
+      message: error?.message || 'Failed to generate EOD digest',
+    });
+  }
+};
+
 module.exports = {
   getDashboardSummary,
   getOnboardingProgress,
@@ -334,4 +389,7 @@ module.exports = {
   getApprovalQueues,
   remindApproval,
   trackOnboardingEvent,
+  getEodDigestEligibility,
+  getEodDigests,
+  generateEodDigest,
 };

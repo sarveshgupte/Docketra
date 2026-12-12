@@ -54,7 +54,7 @@ module.exports = {
   'PATCH /:id/reporting': {
     params: z.object({ id: nonEmptyString }),
     body: z.object({
-      reportsTo: nonEmptyString.optional(),
+      reportsTo: z.union([z.string().trim(), z.null()]).optional(),
     }).passthrough(),
   },
   'DELETE /:id': {

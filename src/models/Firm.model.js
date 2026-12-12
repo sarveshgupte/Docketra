@@ -433,6 +433,20 @@ const firmSchema = new mongoose.Schema({
         type: Boolean,
         default: true,
       },
+      eodDigestEnabled: {
+        type: Boolean,
+        default: true,
+      },
+      eodDigestTime: {
+        type: String,
+        trim: true,
+        default: '19:00',
+        match: /^([01]\d|2[0-3]):[0-5]\d$/,
+      },
+      skipWeekends: {
+        type: Boolean,
+        default: true,
+      },
       mcaGateway: {
         provider: {
           type: String,

@@ -730,19 +730,84 @@ const hasCircularManager = async (userId, reportsToUserId) => {
     if (visited.has(key)) return true;
     visited.add(key);
     // eslint-disable-next-line no-await-in-loop
-    const node = await User.findById(current).select('reportsToUserId').lean();
-    current = node?.reportsToUserId || null;
+    const node = await User.findById(current).select('reportsTo reportsToUserId managerId').lean();
+    current = node?.reportsTo || node?.reportsToUserId || node?.managerId || null;
   }
   return false;
 };
 
+const resolveUserLookupFilter = (idOrXid, firmId) => {
+  const raw = String(idOrXid || '').trim();
+  const lookup = [{ xID: raw.toUpperCase() }];
+  if (mongoose.Types.ObjectId.isValid(raw)) {
+    lookup.push({ _id: raw });
+  }
+  return {
+    firmId,
+    status: { $ne: 'deleted' },
+    $or: lookup,
+  };
+};
+
 const patchUserReporting = async (req, res) => {
   try {
-    assertPrimaryAdmin(req.user);
-    const target = await User.findOne({ _id: req.params.id, firmId: req.user?.firmId, status: { $ne: 'deleted' } });
+    const actorRole = normalizeRole(req.user?.role);
+    if (!['PRIMARY_ADMIN', 'ADMIN'].includes(actorRole) && !req.user?.isPrimaryAdmin) {
+      return res.status(403).json({ success: false, message: 'Admin access required to update reporting lines' });
+    }
+
+    const target = await User.findOne(resolveUserLookupFilter(req.params.id, req.user?.firmId));
     if (!target) return res.status(404).json({ success: false, message: 'User not found' });
 
     const role = normalizeRole(target.role);
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'reportsTo')) {
+      const requestedReportsTo = normalizeId(req.body?.reportsTo) || null;
+      if (role === 'PRIMARY_ADMIN' && requestedReportsTo) {
+        return res.status(400).json({ success: false, message: 'PRIMARY_ADMIN cannot report to another user' });
+      }
+      if (!requestedReportsTo) {
+        target.reportsTo = null;
+        target.reportsToUserId = target.managerId || null;
+      } else {
+        if (!mongoose.Types.ObjectId.isValid(requestedReportsTo)) {
+          return res.status(400).json({ success: false, message: 'Invalid reporting manager ID' });
+        }
+        if (String(requestedReportsTo) === String(target._id)) {
+          return res.status(400).json({ success: false, message: 'User cannot report to themselves' });
+        }
+        const managerUser = await User.findOne({
+          _id: requestedReportsTo,
+          firmId: req.user?.firmId,
+          status: { $nin: ['deleted', 'disabled', 'suspended'] },
+          isActive: { $ne: false },
+        }).select('_id').lean();
+        if (!managerUser) {
+          return res.status(400).json({ success: false, message: 'Reporting manager must be an active user in the same firm' });
+        }
+        if (await hasCircularManager(target._id, managerUser._id)) {
+          return res.status(400).json({ success: false, message: 'Circular reporting chain is not allowed' });
+        }
+        target.reportsTo = managerUser._id;
+        target.reportsToUserId = managerUser._id;
+      }
+
+      await target.save();
+      await logAuditEvent({
+        firmId: req.user?.firmId,
+        actorId: req.user?._id,
+        targetId: target._id,
+        action: 'HIERARCHY_UPDATED',
+        metadata: {
+          role: target.role,
+          reportsTo: target.reportsTo,
+        },
+      });
+      return res.json({ success: true, data: target.toSafeObject?.() || target });
+    }
+
+    assertPrimaryAdmin(req.user);
+
     const primaryAdminId = req.body?.primaryAdminId ?? target.primaryAdminId ?? null;
     const adminId = req.body?.adminId ?? target.adminId ?? null;
     const managerId = req.body?.managerId ?? req.body?.reportsToUserId ?? target.managerId ?? null;
@@ -766,7 +831,7 @@ const patchUserReporting = async (req, res) => {
       : (normalizeId(primaryAdminId) || normalizeId(req.user?.primaryAdminId) || normalizeId(req.user?._id) || null);
     target.adminId = role === 'ADMIN' ? null : adminId;
     target.managerId = role === 'PRIMARY_ADMIN' || role === 'ADMIN' || role === 'MANAGER' ? null : managerId;
-    target.reportsToUserId = target.managerId || null;
+    target.reportsToUserId = target.reportsTo || target.managerId || null;
     await target.save();
     await logAuditEvent({
       firmId: req.user?.firmId,
@@ -778,6 +843,7 @@ const patchUserReporting = async (req, res) => {
         primaryAdminId: target.primaryAdminId,
         adminId: target.adminId,
         managerId: target.managerId,
+        reportsTo: target.reportsTo,
       },
     });
     return res.json({ success: true, data: target.toSafeObject?.() || target });

@@ -96,6 +96,19 @@ const NAV_BLUEPRINT = [
           description: 'Open operational reports.',
         },
       },
+      {
+        id: 'eod-digests',
+        label: 'EOD Digests',
+        icon: icons.reports,
+        route: (firmSlug) => ROUTES.EOD_DIGESTS(firmSlug),
+        requireEodEligibility: true,
+        activeMatch: 'exactOrDescendant',
+        command: {
+          id: 'go-eod-digests',
+          label: 'Go to EOD Digests',
+          description: 'Open end-of-day team activity digest.',
+        },
+      },
     ],
   },
   {
@@ -274,6 +287,7 @@ export const getPlatformNavigation = (firmSlug, roleOrUser = 'USER', permissions
       items: section.items
         .filter((item) => {
           if (item.id === 'clients') return canManageClients(accessContext);
+          if (item.requireEodEligibility) return Boolean(accessContext?.eodDigestEligible);
           return !item.minRole || hasAtLeastRole(normalizedRole, item.minRole);
         })
         .map((item) => toResolvedNavItem(item, firmSlug)),
@@ -304,6 +318,7 @@ export const getPlatformDestinationCommands = (firmSlug, roleOrUser = 'USER', pe
     .filter((item) => item.command)
     .filter((item) => {
       if (item.id === 'clients') return canManageClients(accessContext);
+      if (item.requireEodEligibility) return Boolean(accessContext?.eodDigestEligible);
       return !item.minRole || hasAtLeastRole(normalizedRole, item.minRole);
     })
     .filter((item) => !TASK_MANAGER_MVP_ENABLED || !FIRM_PILOT_SURFACE.hideFromNavigation.has(item.id))

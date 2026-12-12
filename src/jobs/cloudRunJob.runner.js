@@ -9,6 +9,7 @@ const { cleanupStaleTmpUploads } = require('../utils/cleanupTmpUploads');
 const { runAutoReopenJob } = require('../services/autoReopenScheduler.service');
 const { runDailyAggregationJob } = require('../services/tenantCaseMetrics.service');
 const { storageBackupService } = require('../services/storageBackup.service');
+const { runScheduledEodDigests } = require('../services/eodDigest.service');
 
 const isEnabled = (value, fallback) => {
   if (value === undefined || value === null || value === '') return fallback;
@@ -21,6 +22,7 @@ const JOBS = {
   auto_reopen_pending_dockets: runAutoReopenJob,
   tenant_case_metrics_daily: runDailyAggregationJob,
   nightly_storage_backups: () => storageBackupService.runNightlyBackupsOnce(),
+  eod_digest_sweep: runScheduledEodDigests,
 };
 
 async function main() {

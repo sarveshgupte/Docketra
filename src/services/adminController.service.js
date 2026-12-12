@@ -19,6 +19,9 @@ const DEFAULT_FIRM_SETTINGS = {
   weeklyAuditDigestEnabled: true,
   precedentBriefsEnabled: true,
   aiVerificationEnabled: true,
+  eodDigestEnabled: true,
+  eodDigestTime: '19:00',
+  skipWeekends: true,
   mcaGateway: {
     provider: 'sandbox',
     apiKey: '',
@@ -108,6 +111,11 @@ const normalizeFirmSettings = (raw = {}) => ({
   weeklyAuditDigestEnabled: raw.weeklyAuditDigestEnabled !== false,
   precedentBriefsEnabled: raw.precedentBriefsEnabled !== false,
   aiVerificationEnabled: raw.aiVerificationEnabled !== false,
+  eodDigestEnabled: raw.eodDigestEnabled !== false,
+  eodDigestTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(raw.eodDigestTime || '').trim())
+    ? String(raw.eodDigestTime).trim()
+    : DEFAULT_FIRM_SETTINGS.eodDigestTime,
+  skipWeekends: raw.skipWeekends !== false,
   mcaGateway: {
     provider: ['sandbox', 'surepass', 'karza', 'signzy'].includes(raw?.mcaGateway?.provider)
       ? raw.mcaGateway.provider

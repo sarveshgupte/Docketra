@@ -151,4 +151,19 @@ module.exports = {
       metadata: z.record(z.any()).optional(),
     }).passthrough(),
   },
+  'GET /eod-digests/eligibility': {
+    query: z.object({}).passthrough(),
+  },
+  'GET /eod-digests': {
+    query: z.object({
+      scope: z.enum(['direct', 'firm', 'DIRECT', 'FIRM']).optional(),
+      dateKey: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    }).passthrough(),
+  },
+  'POST /eod-digests/generate': {
+    body: z.object({
+      scope: z.enum(['direct', 'firm', 'DIRECT', 'FIRM']).optional(),
+      sendEmail: z.boolean().optional(),
+    }).passthrough(),
+  },
 };
