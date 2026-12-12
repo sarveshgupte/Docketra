@@ -13,6 +13,11 @@ import { API_BASE_URL } from '../../utils/constants';
 import { formatDateTime } from '../../utils/formatDateTime';
 import { formatDate } from '../../utils/formatDate';
 import { clientApi } from '../../api/client.api';
+import {
+  ComplianceAlarmBanner,
+  SendComplianceAlarmButton,
+  useComplianceAlarm,
+} from './ComplianceAlarm';
 import './ClientFactSheetModal.css';
 
 export const ClientFactSheetModal = ({ isOpen, onClose, factSheet, caseId, client }) => {
@@ -20,8 +25,8 @@ export const ClientFactSheetModal = ({ isOpen, onClose, factSheet, caseId, clien
   const [copiedDin, setCopiedDin] = useState(null);
   const [syncingDeadlines, setSyncingDeadlines] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState(null);
-  const [sendingAlarmFor, setSendingAlarmFor] = useState(null);
-  const [alarmFeedback, setAlarmFeedback] = useState(null);
+  const alarmClientId = factSheet?.clientId || client?.clientId;
+  const { sendingAlarmFor, alarmFeedback, sendAlarm } = useComplianceAlarm(alarmClientId);
 
   if (!isOpen || !factSheet) return null;
 
@@ -53,32 +58,6 @@ export const ClientFactSheetModal = ({ isOpen, onClose, factSheet, caseId, clien
       setSyncFeedback({ type: 'error', message: err.message || 'Failed to sync compliance deadlines' });
     } finally {
       setSyncingDeadlines(false);
-    }
-  };
-
-  const handleSendAlarm = async (deadline) => {
-    const targetClientId = factSheet.clientId || client?.clientId;
-    if (!targetClientId || !deadline?.formName) return;
-    setSendingAlarmFor(deadline.formName);
-    setAlarmFeedback(null);
-    try {
-      const res = await clientApi.sendComplianceAlarm(targetClientId, {
-        formName: deadline.formName,
-        targetDirectors: deadline.targetDirectors || [],
-      });
-      if (!res?.success) throw new Error(res?.message || 'Failed to dispatch alarm');
-      setAlarmFeedback({
-        type: 'success',
-        message: res.message || `Statutory alert for ${deadline.formName} dispatched via WhatsApp & Email.`,
-      });
-      setTimeout(() => setAlarmFeedback(null), 5000);
-    } catch (err) {
-      setAlarmFeedback({
-        type: 'error',
-        message: err.message || 'Failed to dispatch compliance alarm',
-      });
-    } finally {
-      setSendingAlarmFor(null);
     }
   };
 
@@ -359,11 +338,7 @@ export const ClientFactSheetModal = ({ isOpen, onClose, factSheet, caseId, clien
               </div>
             )}
 
-            {alarmFeedback && (
-              <div className={`p-2.5 rounded-lg text-xs ${alarmFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
-                {alarmFeedback.message}
-              </div>
-            )}
+            <ComplianceAlarmBanner feedback={alarmFeedback} />
 
             {complianceDeadlines.length === 0 ? (
               <div className="text-center py-10 bg-slate-50 rounded-xl border border-slate-200">
@@ -404,15 +379,11 @@ export const ClientFactSheetModal = ({ isOpen, onClose, factSheet, caseId, clien
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right">
-                          <button
-                            type="button"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors disabled:opacity-50"
-                            onClick={() => handleSendAlarm(item)}
-                            disabled={sendingAlarmFor === item.formName}
-                            title="Send statutory reminder alarm to client via WhatsApp and Email"
-                          >
-                            {sendingAlarmFor === item.formName ? 'Sending…' : '🔔 Send Alert'}
-                          </button>
+                          <SendComplianceAlarmButton
+                            item={item}
+                            sendingAlarmFor={sendingAlarmFor}
+                            onSend={sendAlarm}
+                          />
                         </td>
                       </tr>
                     ))}

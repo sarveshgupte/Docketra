@@ -37,8 +37,8 @@ const { sendOtp: sendCentralOtp, verifyOtp: verifyCentralOtp } = require('../ser
 const { logAuthEvent } = require('../services/audit.service');
 const { logAuditEvent } = require('../services/adminActionAudit.service');
 const mcaService = require('../services/mca.service');
-const Notification = require('../models/Notification.model');
-const { enqueueOutbox } = require('../services/outbox.service');
+const { sendEmail } = require('../services/email.service');
+const { sendWhatsAppMessage } = require('../services/whatsappIngestion.service');
 const jwt = require('jsonwebtoken');
 
 const usedClientStatusOtpJti = new Map();
@@ -712,6 +712,39 @@ const syncClientComplianceDeadlines = async (req, res) => {
   }
 };
 
+const escapeAlarmHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
+const buildComplianceAlarmBody = ({ formName, companyName, targetDirectors = [] }) => {
+  const normForm = String(formName).toUpperCase();
+  if (normForm.includes('DIR-3') || normForm.includes('KYC')) {
+    const dirList = targetDirectors.length > 0 ? targetDirectors.join(', ') : 'All active registered directors';
+    return `Dear Stakeholder,\n\nThis is an official statutory compliance notice for ${companyName}.\nUnder Rule 12A of the Companies (Appointment and Qualification of Directors) Rules, 2014, annual DIR-3 KYC verification is due by 30th September.\n\nTarget Directors: ${dirList}\n\nFailing to complete KYC before the deadline will result in DIN deactivation and a mandatory late penalty of ₹5,000 per DIN.\n\nPlease provide required OTP verifications and updated KYC details promptly.`;
+  }
+  if (normForm.includes('AOC-4')) {
+    return `Dear Stakeholder,\n\nThis is a statutory filing reminder for ${companyName}.\nUnder Section 137(1) of the Companies Act, 2013, Form AOC-4 (Financial Statements & Board's Report) must be filed within 30 days of the AGM.\n\nPlease provide the signed Balance Sheet, Profit & Loss statement, and Auditor's Report for e-filing.`;
+  }
+  if (normForm.includes('MGT-7')) {
+    return `Dear Stakeholder,\n\nThis is a statutory filing reminder for ${companyName}.\nUnder Section 92(4) of the Companies Act, 2013, Form MGT-7/7A (Annual Return) must be filed within 60 days of the AGM.\n\nPlease confirm list of shareholders and share transfers during the financial year.`;
+  }
+  return `Dear Stakeholder,\n\nThis is a statutory compliance reminder for ${companyName} regarding mandatory MCA filing: ${formName}.\nPlease ensure necessary documentation and authorizations are signed to prevent regulatory non-compliance penalties.`;
+};
+
+const describeChannelFailure = (channel, reason) => {
+  const label = channel === 'whatsapp' ? 'WhatsApp' : 'Email';
+  const map = {
+    NO_CLIENT_EMAIL: `${label} skipped (no client email on file)`,
+    NO_CLIENT_PHONE: `${label} skipped (no client phone on file)`,
+    MISSING_WHATSAPP_CREDENTIALS: `${label} skipped (WhatsApp credentials not configured)`,
+    EMAIL_QUEUE_FAILED: `${label} failed to queue`,
+    WHATSAPP_DISPATCH_FAILED: `${label} delivery failed`,
+  };
+  return map[reason] || `${label} unavailable`;
+};
+
 /**
  * Send automated statutory compliance alarm (WhatsApp & Email) for Director KYC or Annual Filings
  * POST /api/clients/:clientId/mca/send-alarm
@@ -747,75 +780,84 @@ const sendClientComplianceAlarm = async (req, res) => {
     const phoneToUse = (recipientPhone && String(recipientPhone).trim()) ||
       hydrated.primaryContactNumber || profile?.profile?.identifiers?.phone || client.primaryContactNumber || client.clientFactSheet?.basicInfo?.phone || null;
 
-    let defaultSubject = `[Statutory Alarm] Compliance Filing Reminder: ${formName} for ${companyName}`;
-    let defaultBody = '';
+    const defaultSubject = `[Statutory Alarm] Compliance Filing Reminder: ${formName} for ${companyName}`;
+    const finalMessage = customMessage
+      ? String(customMessage).trim()
+      : buildComplianceAlarmBody({ formName, companyName, targetDirectors });
+    const htmlMessage = `<div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;"><p style="margin: 0 0 12px;"><strong>${escapeAlarmHtml(defaultSubject)}</strong></p><p style="margin: 0;">${escapeAlarmHtml(finalMessage).replace(/\n/g, '<br/>')}</p></div>`;
 
-    const normForm = String(formName).toUpperCase();
-    if (normForm.includes('DIR-3') || normForm.includes('KYC')) {
-      const dirList = targetDirectors.length > 0 ? targetDirectors.join(', ') : 'All active registered directors';
-      defaultBody = `Dear Stakeholder,\n\nThis is an official statutory compliance notice for ${companyName}.\nUnder Rule 12A of the Companies (Appointment and Qualification of Directors) Rules, 2014, annual DIR-3 KYC verification is due by 30th September.\n\nTarget Directors: ${dirList}\n\nFailing to complete KYC before the deadline will result in DIN deactivation and a mandatory late penalty of ₹5,000 per DIN.\n\nPlease provide required OTP verifications and updated KYC details promptly.`;
-    } else if (normForm.includes('AOC-4')) {
-      defaultBody = `Dear Stakeholder,\n\nThis is a statutory filing reminder for ${companyName}.\nUnder Section 137(1) of the Companies Act, 2013, Form AOC-4 (Financial Statements & Board's Report) must be filed within 30 days of the AGM.\n\nPlease provide the signed Balance Sheet, Profit & Loss statement, and Auditor's Report for e-filing.`;
-    } else if (normForm.includes('MGT-7')) {
-      defaultBody = `Dear Stakeholder,\n\nThis is a statutory filing reminder for ${companyName}.\nUnder Section 92(4) of the Companies Act, 2013, Form MGT-7/7A (Annual Return) must be filed within 60 days of the AGM.\n\nPlease confirm list of shareholders and share transfers during the financial year.`;
-    } else {
-      defaultBody = `Dear Stakeholder,\n\nThis is a statutory compliance reminder for ${companyName} regarding mandatory MCA filing: ${formName}.\nPlease ensure necessary documentation and authorizations are signed to prevent regulatory non-compliance penalties.`;
-    }
-
-    const finalMessage = customMessage ? String(customMessage).trim() : defaultBody;
     const results = {
       emailSent: false,
       whatsappSent: false,
       channelsUsed: [],
+      channelErrors: [],
     };
 
-    if (channels.includes('email') && emailToUse) {
-      try {
-        await enqueueOutbox({
-          type: 'COMPLIANCE_ALARM_EMAIL',
-          payload: {
-            recipient: emailToUse,
+    if (channels.includes('email')) {
+      if (!emailToUse) {
+        results.channelErrors.push({ channel: 'email', reason: 'NO_CLIENT_EMAIL' });
+      } else {
+        try {
+          await sendEmail({
+            to: emailToUse,
             subject: defaultSubject,
-            body: finalMessage,
-            metadata: {
-              firmId,
-              clientId: client.clientId,
-              companyName,
-              formName,
-            },
-          },
-        }).catch(async () => {
-          await Notification.create({
-            firmId,
-            userId: req.user?.xID || 'ADMIN',
-            type: 'STATUTORY_COMPLIANCE_ALARM',
-            title: defaultSubject,
-            message: `Email alert queued for ${emailToUse}: ${formName}`,
-          }).catch(() => null);
-        });
-        results.emailSent = true;
-        results.channelsUsed.push('email');
-        results.recipientEmail = emailToUse;
-      } catch (mailErr) {
-        logClientError('COMPLIANCE_ALARM_EMAIL_FAIL', req, mailErr);
+            text: finalMessage,
+            html: htmlMessage,
+          }, req);
+          results.emailSent = true;
+          results.channelsUsed.push('email');
+          results.recipientEmail = emailToUse;
+        } catch (mailErr) {
+          logClientError('COMPLIANCE_ALARM_EMAIL_FAIL', req, mailErr);
+          results.channelErrors.push({
+            channel: 'email',
+            reason: 'EMAIL_QUEUE_FAILED',
+            detail: mailErr?.message || 'Failed to enqueue email',
+          });
+        }
       }
     }
 
-    if (channels.includes('whatsapp') && phoneToUse) {
-      try {
-        await Notification.create({
-          firmId,
-          userId: req.user?.xID || 'ADMIN',
-          type: 'STATUTORY_COMPLIANCE_ALARM',
-          title: `WhatsApp Alarm: ${formName}`,
-          message: `Dispatched statutory WhatsApp notification to ${phoneToUse} for ${companyName}`,
-        }).catch(() => null);
-        results.whatsappSent = true;
-        results.channelsUsed.push('whatsapp');
-        results.recipientPhone = phoneToUse;
-      } catch (waErr) {
-        logClientError('COMPLIANCE_ALARM_WA_FAIL', req, waErr);
+    if (channels.includes('whatsapp')) {
+      if (!phoneToUse) {
+        results.channelErrors.push({ channel: 'whatsapp', reason: 'NO_CLIENT_PHONE' });
+      } else {
+        const waText = `*Compliance Reminder: ${formName}*\n\n${finalMessage}`;
+        const waResult = await sendWhatsAppMessage({ to: phoneToUse, text: waText });
+        if (waResult?.success) {
+          results.whatsappSent = true;
+          results.channelsUsed.push('whatsapp');
+          results.recipientPhone = phoneToUse;
+        } else {
+          results.channelErrors.push({
+            channel: 'whatsapp',
+            reason: waResult?.reason || 'WHATSAPP_DISPATCH_FAILED',
+            detail: waResult?.error || null,
+          });
+        }
       }
+    }
+
+    const failureNotes = results.channelErrors.map((entry) => describeChannelFailure(entry.channel, entry.reason));
+    if (results.channelsUsed.length === 0) {
+      const hasTransportFailure = results.channelErrors.some(
+        (entry) => entry.reason === 'EMAIL_QUEUE_FAILED' || entry.reason === 'WHATSAPP_DISPATCH_FAILED'
+      );
+      return res.status(hasTransportFailure ? 502 : 422).json({
+        success: false,
+        message: `Unable to send compliance alert for ${formName}: ${failureNotes.join('; ')}.`,
+        data: {
+          clientId: client.clientId,
+          companyName,
+          formName,
+          channelsDispatched: [],
+          emailSent: false,
+          whatsappSent: false,
+          recipientEmail: null,
+          recipientPhone: null,
+          channelErrors: results.channelErrors,
+        },
+      });
     }
 
     await logAuditEvent({
@@ -828,21 +870,35 @@ const sendClientComplianceAlarm = async (req, res) => {
         companyName,
         formName,
         channels: results.channelsUsed,
+        channelErrors: results.channelErrors,
         recipientEmail: results.recipientEmail,
         recipientPhone: results.recipientPhone,
       },
     }).catch(() => null);
 
+    const deliveredParts = [];
+    if (results.emailSent) deliveredParts.push(`queued via email (${results.recipientEmail})`);
+    if (results.whatsappSent) deliveredParts.push(`sent via WhatsApp (${results.recipientPhone})`);
+
+    const partial = results.channelErrors.length > 0;
+    const summaryMessage = partial
+      ? `Compliance alert for ${formName} ${deliveredParts.join(' and ')}. ${failureNotes.join('; ')}.`
+      : `Compliance alert for ${formName} ${deliveredParts.join(' and ')}.`;
+
     return res.json({
       success: true,
-      message: `Statutory compliance alarm for ${formName} dispatched successfully via ${results.channelsUsed.join(' and ') || 'system notification'}.`,
+      partial,
+      message: summaryMessage,
       data: {
         clientId: client.clientId,
         companyName,
         formName,
         channelsDispatched: results.channelsUsed,
+        emailSent: results.emailSent,
+        whatsappSent: results.whatsappSent,
         recipientEmail: results.recipientEmail || null,
         recipientPhone: results.recipientPhone || null,
+        channelErrors: results.channelErrors,
         message: finalMessage,
       },
     });

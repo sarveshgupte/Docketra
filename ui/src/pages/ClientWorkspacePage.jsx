@@ -12,6 +12,11 @@ import { ROUTES } from '../constants/routes';
 import { formatDate, formatDocketId } from '../utils/formatters';
 import { formatDateTime } from '../utils/formatDateTime';
 import { ClientKnowledgeSection } from './clientWorkspace/ClientKnowledgeSection';
+import {
+  ComplianceAlarmBanner,
+  SendComplianceAlarmButton,
+  useComplianceAlarm,
+} from '../components/common/ComplianceAlarm';
 
 const tabs = [
   { key: 'overview', label: 'Overview', path: '' },
@@ -49,8 +54,7 @@ export const ClientWorkspacePage = () => {
   const [syncingDeadlines, setSyncingDeadlines] = useState(false);
   const [deadlinesSyncFeedback, setDeadlinesSyncFeedback] = useState(null);
   const [copiedDin, setCopiedDin] = useState(null);
-  const [sendingAlarmFor, setSendingAlarmFor] = useState(null);
-  const [alarmFeedback, setAlarmFeedback] = useState(null);
+  const { sendingAlarmFor, alarmFeedback, sendAlarm } = useComplianceAlarm(clientId);
   const [cfsForm, setCfsForm] = useState({ entity_type: '', cin_llpin: '', incorporation_date: '', registered_address: '', industry: '', contact_person: '', contact_email: '', contact_phone: '', compliance_notes: '' });
 
   const currentTab = useMemo(() => {
@@ -156,31 +160,6 @@ export const ClientWorkspacePage = () => {
       setDeadlinesSyncFeedback({ type: 'error', message: err.message || 'Failed to sync compliance deadlines' });
     } finally {
       setSyncingDeadlines(false);
-    }
-  };
-
-  const handleSendAlarm = async (deadline) => {
-    if (!clientId || !deadline?.formName) return;
-    setSendingAlarmFor(deadline.formName);
-    setAlarmFeedback(null);
-    try {
-      const res = await clientApi.sendComplianceAlarm(clientId, {
-        formName: deadline.formName,
-        targetDirectors: deadline.targetDirectors || [],
-      });
-      if (!res?.success) throw new Error(res?.message || 'Failed to dispatch alarm');
-      setAlarmFeedback({
-        type: 'success',
-        message: res.message || `Statutory alert for ${deadline.formName} dispatched via WhatsApp & Email.`,
-      });
-      setTimeout(() => setAlarmFeedback(null), 5000);
-    } catch (err) {
-      setAlarmFeedback({
-        type: 'error',
-        message: err.message || 'Failed to dispatch compliance alarm',
-      });
-    } finally {
-      setSendingAlarmFor(null);
     }
   };
 
@@ -449,11 +428,7 @@ export const ClientWorkspacePage = () => {
                   </span>
                 </div>
 
-                {alarmFeedback && (
-                  <div className={`p-3 mb-4 rounded-lg text-xs ${alarmFeedback.type === 'success' ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-rose-50 border border-rose-200 text-rose-800'}`}>
-                    {alarmFeedback.message}
-                  </div>
-                )}
+                <ComplianceAlarmBanner feedback={alarmFeedback} className="mb-4" />
 
                 {!(client?.mcaDossier?.complianceDeadlines || []).length ? (
                   <div className="text-center py-8 bg-slate-50/60 rounded-lg border border-slate-100 text-xs text-slate-500">
@@ -494,15 +469,11 @@ export const ClientWorkspacePage = () => {
                               </span>
                             </td>
                             <td className="text-right">
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors disabled:opacity-50"
-                                onClick={() => handleSendAlarm(item)}
-                                disabled={sendingAlarmFor === item.formName}
-                                title="Send statutory reminder alert to client via WhatsApp and Email"
-                              >
-                                {sendingAlarmFor === item.formName ? 'Sending…' : '🔔 Send Alert'}
-                              </button>
+                              <SendComplianceAlarmButton
+                                item={item}
+                                sendingAlarmFor={sendingAlarmFor}
+                                onSend={sendAlarm}
+                              />
                             </td>
                           </tr>
                         ))}

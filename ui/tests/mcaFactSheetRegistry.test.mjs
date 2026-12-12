@@ -32,4 +32,11 @@ assert(caseController.includes('mcaDossier: client.mcaDossier || null'), 'case.c
 // 5. Verify client routes schema includes POST /:clientId/mca/sync-deadlines
 assert(clientRoutesSchema.includes("'POST /:clientId/mca/sync-deadlines'"), 'client.routes.schema must validate POST /:clientId/mca/sync-deadlines');
 
+// 6. Verify ComplianceAlarm shared helper & accessibility contracts
+const complianceAlarmSource = fs.readFileSync(path.join(root, 'ui', 'src', 'components', 'common', 'ComplianceAlarm.jsx'), 'utf8');
+assert(factSheetModal.includes('ComplianceAlarmBanner') && factSheetModal.includes('SendComplianceAlarmButton'), 'ClientFactSheetModal must use shared ComplianceAlarm components');
+assert(workspacePage.includes('ComplianceAlarmBanner') && workspacePage.includes('SendComplianceAlarmButton'), 'ClientWorkspacePage must use shared ComplianceAlarm components');
+assert(complianceAlarmSource.includes("role={isError ? 'alert' : 'status'}"), 'ComplianceAlarmBanner must announce errors and statuses accessibly');
+assert(complianceAlarmSource.includes('aria-label={`Send statutory alert for ${item.formName}`}'), 'SendComplianceAlarmButton must expose accessible form-specific label');
+
 console.log('✓ mcaFactSheetRegistry.test.mjs passed successfully!');

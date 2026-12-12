@@ -110,5 +110,161 @@ const adminSchemas = require('../src/schemas/admin.routes.schema');
   });
   assert.strictEqual(validFirmSettings.success, true, 'PUT /firm-settings with mcaGateway should be accepted');
 
+  // 7. Integration of sendClientComplianceAlarm with emailService + WhatsApp + Outbox schema
+  const Outbox = require('../src/models/Outbox.model');
+  const sentEmails = [];
+  const sentWhatsApps = [];
+  let failWhatsAppWith = { success: false, reason: 'MISSING_WHATSAPP_CREDENTIALS' };
+  let failEmail = false;
+
+  const clientRepoPath = require.resolve('../src/repositories/ClientRepository');
+  const profileStoragePath = require.resolve('../src/services/clientProfileStorage.service');
+  const emailSvcPath = require.resolve('../src/services/email.service');
+  const whatsappSvcPath = require.resolve('../src/services/whatsappIngestion.service');
+  const auditSvcPath = require.resolve('../src/services/adminActionAudit.service');
+  const clientCtrlPath = require.resolve('../src/controllers/client.controller');
+
+  const originals = [
+    [clientRepoPath, require.cache[clientRepoPath]],
+    [profileStoragePath, require.cache[profileStoragePath]],
+    [emailSvcPath, require.cache[emailSvcPath]],
+    [whatsappSvcPath, require.cache[whatsappSvcPath]],
+    [auditSvcPath, require.cache[auditSvcPath]],
+    [clientCtrlPath, require.cache[clientCtrlPath]],
+  ];
+
+  delete require.cache[clientCtrlPath];
+  require.cache[clientRepoPath] = {
+    id: clientRepoPath,
+    filename: clientRepoPath,
+    loaded: true,
+    exports: {
+      findByClientId: async () => ({
+        _id: '507f1f77bcf86cd799439011',
+        clientId: 'CL-MCA-1',
+        businessName: 'Acme <Compliance> & Co',
+        businessEmail: 'alerts@acme.in',
+        primaryContactNumber: '9820012345',
+      }),
+    },
+  };
+  require.cache[profileStoragePath] = {
+    id: profileStoragePath,
+    filename: profileStoragePath,
+    loaded: true,
+    exports: { clientProfileStorageService: { getClientProfile: async () => null } },
+  };
+  require.cache[emailSvcPath] = {
+    id: emailSvcPath,
+    filename: emailSvcPath,
+    loaded: true,
+    exports: {
+      sendEmail: async (mailOptions) => {
+        if (failEmail) throw new Error('Outbox write failed');
+        sentEmails.push(mailOptions);
+        const doc = new Outbox({ type: 'EMAIL', payload: { mailOptions } });
+        const err = doc.validateSync();
+        if (err) throw err;
+        return { success: true, queued: true };
+      },
+    },
+  };
+  require.cache[whatsappSvcPath] = {
+    id: whatsappSvcPath,
+    filename: whatsappSvcPath,
+    loaded: true,
+    exports: {
+      sendWhatsAppMessage: async (payload) => {
+        sentWhatsApps.push(payload);
+        return failWhatsAppWith;
+      },
+    },
+  };
+  require.cache[auditSvcPath] = {
+    id: auditSvcPath,
+    filename: auditSvcPath,
+    loaded: true,
+    exports: { logAuditEvent: async () => {} },
+  };
+
+  const { sendClientComplianceAlarm } = require('../src/controllers/client.controller');
+  const mkRes = () => {
+    const out = { statusCode: 200, body: null };
+    const res = {
+      out,
+      headersSent: false,
+      status(code) { out.statusCode = code; return res; },
+      json(payload) { res.headersSent = true; out.body = payload; return res; },
+    };
+    return res;
+  };
+
+  try {
+    // Case A: Email queued (valid EMAIL outbox doc, HTML escaped) + WhatsApp missing credentials -> partial 200
+    const partialRes = mkRes();
+    await sendClientComplianceAlarm({
+      skipTransaction: true,
+      user: { firmId: 'FIRM-1', role: 'Admin', _id: 'U1' },
+      params: { clientId: 'CL-MCA-1' },
+      body: {
+        formName: 'DIR-3 KYC',
+        channels: ['email', 'whatsapp'],
+        customMessage: '<script>alert(1)</script>\nSubmit KYC',
+      },
+      ip: '127.0.0.1',
+      get: () => 'test',
+    }, partialRes);
+
+    assert.strictEqual(partialRes.out.statusCode, 200);
+    assert.strictEqual(partialRes.out.body.success, true);
+    assert.strictEqual(partialRes.out.body.partial, true);
+    assert.strictEqual(partialRes.out.body.data.emailSent, true);
+    assert.strictEqual(partialRes.out.body.data.whatsappSent, false);
+    assert.deepStrictEqual(partialRes.out.body.data.channelsDispatched, ['email']);
+    assert.strictEqual(sentEmails.length, 1);
+    assert.ok(!sentEmails[0].html.includes('<script>'), 'Custom message HTML must be escaped');
+    assert.ok(sentEmails[0].html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+
+    // Case B: Email queue failure + WhatsApp unconfigured -> 502 error (must NOT lie about success)
+    failEmail = true;
+    const failedRes = mkRes();
+    await sendClientComplianceAlarm({
+      skipTransaction: true,
+      user: { firmId: 'FIRM-1', role: 'Admin', _id: 'U1' },
+      params: { clientId: 'CL-MCA-1' },
+      body: { formName: 'AOC-4', channels: ['email', 'whatsapp'] },
+      ip: '127.0.0.1',
+      get: () => 'test',
+    }, failedRes);
+
+    assert.strictEqual(failedRes.out.statusCode, 502);
+    assert.strictEqual(failedRes.out.body.success, false);
+    assert.strictEqual(failedRes.out.body.data.emailSent, false);
+    assert.strictEqual(failedRes.out.body.data.whatsappSent, false);
+
+    // Case C: Both email & WhatsApp succeed -> full non-partial 200
+    failEmail = false;
+    failWhatsAppWith = { success: true, data: { messages: [{ id: 'wamid.1' }] } };
+    const fullRes = mkRes();
+    await sendClientComplianceAlarm({
+      skipTransaction: true,
+      user: { firmId: 'FIRM-1', role: 'Admin', _id: 'U1' },
+      params: { clientId: 'CL-MCA-1' },
+      body: { formName: 'MGT-7', channels: ['email', 'whatsapp'] },
+      ip: '127.0.0.1',
+      get: () => 'test',
+    }, fullRes);
+
+    assert.strictEqual(fullRes.out.statusCode, 200);
+    assert.strictEqual(fullRes.out.body.partial, false);
+    assert.deepStrictEqual(fullRes.out.body.data.channelsDispatched, ['email', 'whatsapp']);
+    assert.strictEqual(fullRes.out.body.data.whatsappSent, true);
+  } finally {
+    for (const [modPath, entry] of originals) {
+      if (entry) require.cache[modPath] = entry;
+      else delete require.cache[modPath];
+    }
+  }
+
   console.log('✓ All MCA Phase 3 Features tests passed successfully!');
 })();
