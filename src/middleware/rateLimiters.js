@@ -35,8 +35,7 @@ const getRateLimitMessage = (req, name) => {
   return DEFAULT_RATE_LIMIT_MESSAGE;
 };
 
-const createRedisStore = () => {
-  const redis = getRateLimitRedisClient();
+const createRedisStore = (redis = getRateLimitRedisClient(), prefix = 'ratelimit:') => {
   if (!redis) {
     if (process.env.NODE_ENV === 'production' && !hasWarnedRedisRateLimitFallback) {
       hasWarnedRedisRateLimitFallback = true;
@@ -60,7 +59,7 @@ const createRedisStore = () => {
       }
       throw new Error(`Redis client does not support command: ${command}`);
     },
-    prefix: 'ratelimit:',
+    prefix,
   });
 };
 
@@ -99,31 +98,45 @@ const createRateLimitHandler = (name, windowMs) => async (req, res) => {
 };
 
 const createLimiter = ({ name, windowMs, max, keyGenerator, skip, failClosedWhenRedisUnavailable = false }) => {
-  let limiter = null;
+  let memoryLimiter = null;
+  let redisLimiter = null;
+  let boundRedisClient = null;
+
+  const buildLimiter = (store) => rateLimit({
+    windowMs,
+    max,
+    keyGenerator,
+    store: store || undefined,
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip,
+    handler: createRateLimitHandler(name, windowMs),
+    validate: false,
+    passOnStoreError: !failClosedWhenRedisUnavailable,
+  });
 
   const getLimiter = () => {
-    if (limiter) return limiter;
-    limiter = rateLimit({
-      windowMs,
-      max,
-      keyGenerator,
-      store: createRedisStore() || undefined,
-      standardHeaders: true,
-      legacyHeaders: false,
-      skip,
-      handler: createRateLimitHandler(name, windowMs),
-      validate: false,
-      passOnStoreError: !failClosedWhenRedisUnavailable,
-    });
-    return limiter;
+    const redis = getRateLimitRedisClient();
+    if (redis) {
+      if (!redisLimiter || boundRedisClient !== redis) {
+        boundRedisClient = redis;
+        redisLimiter = buildLimiter(createRedisStore(redis, `ratelimit:${name}:`));
+      }
+      return redisLimiter;
+    }
+
+    if (process.env.NODE_ENV === 'production' && !hasWarnedRedisRateLimitFallback) {
+      hasWarnedRedisRateLimitFallback = true;
+      log.warn('[RATE_LIMIT] Redis unavailable in production; falling back to in-memory rate limiting for this instance.');
+    }
+    if (!memoryLimiter) {
+      memoryLimiter = buildLimiter(null);
+    }
+    return memoryLimiter;
   };
 
-  if (!failClosedWhenRedisUnavailable) {
-    return (req, res, next) => getLimiter()(req, res, next);
-  }
-
   return (req, res, next) => {
-    if (process.env.NODE_ENV === 'production' && !isRedisReady()) {
+    if (failClosedWhenRedisUnavailable && process.env.NODE_ENV === 'production' && !isRedisReady()) {
       return res.status(503).json({
         success: false,
         error: 'SECURITY_DEPENDENCY_UNAVAILABLE',

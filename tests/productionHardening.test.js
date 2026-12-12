@@ -271,6 +271,58 @@ async function testDevelopmentSecurityRoutesUseInMemoryFallback() {
   console.log('✓ development/test mode retains in-memory fallback for security controls');
 }
 
+async function testPublicLimiterUpgradesToRedisWhenReady() {
+  const rlPath = require.resolve('../src/middleware/rateLimiters');
+  const redisPath = require.resolve('../src/config/redis');
+  const original = require.cache[redisPath];
+  const priorEnv = process.env.NODE_ENV;
+  let ready = false;
+  const redisCommands = [];
+  const fakeRedis = {
+    status: 'wait',
+    call: async (...args) => {
+      redisCommands.push(args);
+      const cmd = String(args[0] || '').toUpperCase();
+      if (cmd === 'SCRIPT') return 'mock-sha';
+      if (cmd === 'EVALSHA') return [1, 60000];
+      return 'OK';
+    },
+  };
+
+  try {
+    delete require.cache[rlPath];
+    require.cache[redisPath] = {
+      id: redisPath,
+      filename: redisPath,
+      loaded: true,
+      exports: {
+        getRedisClient: () => (ready ? fakeRedis : null),
+        isRedisReady: () => ready,
+      },
+    };
+    process.env.NODE_ENV = 'production';
+    const { publicLimiter } = require('../src/middleware/rateLimiters');
+    const app = express();
+    app.get('/public-upgrade', publicLimiter, (_req, res) => res.status(200).json({ ok: true }));
+
+    // Cold hit while Redis is unavailable uses memory fallback.
+    await request(app).get('/public-upgrade').expect(200);
+    assert.strictEqual(redisCommands.length, 0);
+
+    // Subsequent hit after Redis becomes ready upgrades cleanly to RedisStore.
+    ready = true;
+    fakeRedis.status = 'ready';
+    await request(app).get('/public-upgrade').expect(200);
+    assert.ok(redisCommands.length > 0, 'limiter must switch to Redis once Redis becomes ready');
+  } finally {
+    process.env.NODE_ENV = priorEnv;
+    delete require.cache[rlPath];
+    if (original) require.cache[redisPath] = original;
+    else delete require.cache[redisPath];
+  }
+  console.log('✓ non-fail-closed limiters automatically upgrade from memory fallback to Redis when ready');
+}
+
 async function run() {
   try {
     await testIpv4MappedIpv6RateLimitNormalization();
@@ -279,6 +331,7 @@ async function run() {
     await testDebugRoutesDisabledInProduction();
     await testNonSecurityPublicReadDoesNotFailClosedWhenRedisUnavailable();
     await testDevelopmentSecurityRoutesUseInMemoryFallback();
+    await testPublicLimiterUpgradesToRedisWhenReady();
     delete process.env.SECURITY_RATE_LIMIT_GLOBAL;
     Module._load = originalLoad;
     console.log('Production hardening tests passed.');
