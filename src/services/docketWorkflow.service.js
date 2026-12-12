@@ -868,7 +868,7 @@ async function reopenDuePending(options = {}) {
 
   const now = options.now ? new Date(options.now) : new Date();
   const enforceWorkingDays = options.enforceWorkingDays !== false;
-  const pendingStatusVariants = [
+  const pendingStatusVariants = [...new Set([
     'PENDING',
     'PEND',
     'Pending',
@@ -876,9 +876,9 @@ async function reopenDuePending(options = {}) {
     'PENDED',
     toPersistenceState(DocketStatus.PENDING),
     toPersistenceState(DocketStatus.PENDED),
-  ];
+  ])];
   const pendingDueFilter = {
-    status: { $in: [...new Set(pendingStatusVariants)] },
+    status: { $in: pendingStatusVariants },
     $or: [
       { reopenAt: { $lte: now } },
       { pendingUntil: { $lte: now } },
@@ -905,7 +905,7 @@ async function reopenDuePending(options = {}) {
     }
   };
 
-  const updatePromises = [];
+  const auditPromises = [];
   const unpendedDockets = [];
 
   for (const docket of dueCases) {
@@ -917,29 +917,21 @@ async function reopenDuePending(options = {}) {
       }
     }
 
-    unpendedDockets.push(docket);
     const hasAssignee = docket.assignedToXID && String(docket.assignedToXID).trim() !== '';
     const isRouted = docket.routedToTeamId && String(docket.routedToTeamId).trim() !== '';
+    const toState = docket.statusBeforePended
+      || docket.previousStatus
+      || (hasAssignee ? 'IN_PROGRESS' : (isRouted ? 'ROUTED' : 'UNASSIGNED'));
 
-    let toState = docket.statusBeforePended || docket.previousStatus;
-    if (!toState) {
-      if (hasAssignee) {
-        toState = 'IN_PROGRESS';
-      } else if (isRouted) {
-        toState = 'ROUTED';
-      } else {
-        toState = 'UNASSIGNED';
-      }
-    }
-
-    const stateVal = toState === 'OPEN' || toState === 'IN_PROGRESS' || toState === 'ASSIGNED' ? 'IN_PROGRESS' : (toState === 'UNASSIGNED' || toState === 'AVAILABLE' ? 'IN_WB' : toState);
-    const queueTypeVal = hasAssignee ? 'PERSONAL' : 'GLOBAL';
+    const stateVal = toState === 'OPEN' || toState === 'IN_PROGRESS' || toState === 'ASSIGNED'
+      ? 'IN_PROGRESS'
+      : (toState === 'UNASSIGNED' || toState === 'AVAILABLE' ? 'IN_WB' : toState);
 
     const updateFields = {
       lifecycle: DocketLifecycle.ACTIVE,
       status: toState,
       state: stateVal,
-      queueType: queueTypeVal,
+      queueType: hasAssignee ? 'PERSONAL' : 'GLOBAL',
       qcOutcome: null,
       statusBeforePended: null,
       pendedAt: null,
@@ -958,11 +950,17 @@ async function reopenDuePending(options = {}) {
       updateFields.assignedTo = null;
     }
 
-    updatePromises.push(
-      Case.updateOne({ _id: docket._id }, { $set: updateFields })
+    // Atomically claim the due pending docket so concurrent workers cannot reopen it twice.
+    const claimResult = await Case.updateOne(
+      { _id: docket._id, ...pendingDueFilter },
+      { $set: updateFields }
     );
+    if (!claimResult?.modifiedCount) {
+      continue;
+    }
 
-    updatePromises.push(
+    unpendedDockets.push(docket);
+    auditPromises.push(
       writeAudit({
         docketId: docket.caseId,
         fromState: DocketStatus.PENDING,
@@ -985,8 +983,7 @@ async function reopenDuePending(options = {}) {
     );
   }
 
-  // Execute bulk DB updates and parallel writes simultaneously
-  await Promise.all(updatePromises);
+  await Promise.all(auditPromises);
 
   // Safely emit events ONLY after persistence is complete
   for (const docket of unpendedDockets) {
@@ -1252,14 +1249,18 @@ async function processExpiredPendedDockets() {
   const { sendEmail } = require('./email.service');
 
   const now = new Date();
-  const expiredSessions = await UploadSession.find({
-    isActive: true,
-    reopenAt: { $lte: now },
-  });
-
+  const pendingPersistenceState = toPersistenceState(DocketStatus.PENDING);
   let processedCount = 0;
 
-  for (const session of expiredSessions) {
+  while (true) {
+    // Claim each expired session atomically before sending emails or mutating the docket.
+    const session = await UploadSession.findOneAndUpdate(
+      { isActive: true, reopenAt: { $lte: now } },
+      { $set: { isActive: false } },
+      { new: false }
+    );
+    if (!session) break;
+
     try {
       const docket = await Case.findOne({
         firmId: String(session.firmId),
@@ -1267,7 +1268,6 @@ async function processExpiredPendedDockets() {
       });
 
       if (!docket) {
-        await UploadSession.updateOne({ _id: session._id }, { $set: { isActive: false } });
         continue;
       }
 
@@ -1294,6 +1294,8 @@ async function processExpiredPendedDockets() {
           text: `Reminder: Action required for Docket ${docket.caseNumber}. Please upload requested documents: ${uploadLink}`,
         });
 
+        await UploadSession.updateOne({ _id: session._id }, { $set: { reminderSent: true } });
+
         // Add automated system comment to the docket comment feed
         await Comment.create({
           caseId: docket.caseId || docket.caseNumber,
@@ -1305,33 +1307,34 @@ async function processExpiredPendedDockets() {
         });
       }
 
-      // Unpend docket if in PENDING status
-      if (docket.status === toPersistenceState(DocketStatus.PENDING)) {
-        const hasAssignee = docket.assignedToXID && String(docket.assignedToXID).trim() !== '';
-        const toState = hasAssignee ? DocketStatus.IN_PROGRESS : DocketStatus.AVAILABLE;
-        const persistenceState = toPersistenceState(toState);
+      // Atomically unpend docket if still in PENDING status
+      const hasAssignee = docket.assignedToXID && String(docket.assignedToXID).trim() !== '';
+      const toState = hasAssignee ? DocketStatus.IN_PROGRESS : DocketStatus.AVAILABLE;
+      const unpendResult = await Case.updateOne(
+        {
+          _id: docket._id,
+          status: pendingPersistenceState,
+        },
+        {
+          $set: {
+            lifecycle: DocketLifecycle.ACTIVE,
+            status: toPersistenceState(toState),
+            state: hasAssignee ? 'IN_PROGRESS' : 'IN_WB',
+            queueType: hasAssignee ? 'PERSONAL' : 'GLOBAL',
+            reopenAt: null,
+            pendingUntil: null,
+            lastActionAt: now,
+            lastActionByXID: 'SYSTEM',
+            updatedAt: now,
+          },
+        }
+      );
 
-        await Case.updateOne(
-          { _id: docket._id },
-          {
-            $set: {
-              lifecycle: DocketLifecycle.ACTIVE,
-              status: persistenceState,
-              state: hasAssignee ? 'IN_PROGRESS' : 'IN_WB',
-              queueType: hasAssignee ? 'PERSONAL' : 'GLOBAL',
-              reopenAt: null,
-              pendingUntil: null,
-              lastActionAt: now,
-              lastActionByXID: 'SYSTEM',
-              updatedAt: now,
-            },
-          }
-        );
-
+      if (unpendResult?.modifiedCount) {
         await writeAudit({
           docketId: docket.caseId,
           fromState: DocketStatus.PENDING,
-          toState: toState,
+          toState,
           userId: 'SYSTEM',
           comment: `Auto reopened on scheduled date (${now.toISOString().split('T')[0]})`,
           action: 'PENDING_REOPEN',
@@ -1339,7 +1342,6 @@ async function processExpiredPendedDockets() {
         });
       }
 
-      await UploadSession.updateOne({ _id: session._id }, { $set: { isActive: false, reminderSent: true } });
       processedCount += 1;
     } catch (err) {
       console.error(`Failed to process expired pended session ${session._id}:`, err);

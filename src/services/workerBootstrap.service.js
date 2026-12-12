@@ -97,6 +97,9 @@ const startBackgroundSchedules = () => {
       log.error('[mcaScheduledSweep] failed', { message: err.message })
     );
   }, mcaSweepIntervalMs);
+
+  const { startScheduler } = require('./autoReopenScheduler.service');
+  startScheduler(15);
 };
 
 module.exports = {

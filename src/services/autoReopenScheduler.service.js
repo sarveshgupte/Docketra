@@ -48,33 +48,36 @@ const runAutoReopenJob = async () => {
 };
 
 /**
- * Start the scheduler (optional)
+ * Start the scheduler in worker processes (disabled in API runtime).
  * 
- * Runs the auto-reopen job at specified intervals.
- * Call this from server.js to enable automatic scheduling.
+ * Runs the auto-reopen job at specified intervals without overlapping ticks.
  * 
- * @param {number} intervalMinutes - Interval in minutes (default: 60)
+ * @param {number} intervalMinutes - Interval in minutes (default: 15)
  */
 const startScheduler = (intervalMinutes = 15) => {
   log.info(`[AutoReopen] Scheduler started (runs every ${intervalMinutes} minutes)`);
-  
-  // Run immediately on startup
-  runAutoReopenJob().catch(err => {
-    log.error('[AutoReopen] Initial run failed:', err);
-  });
-  
-  // Then run at specified intervals
-  const intervalMs = intervalMinutes * 60 * 1000;
-  const timer = setInterval(async () => {
+  let isRunning = false;
+
+  const runSafely = async (label) => {
+    if (isRunning) return;
+    isRunning = true;
     try {
       await runAutoReopenJob();
     } catch (error) {
-      log.error('[AutoReopen] Scheduled run failed:', error);
+      log.error(`[AutoReopen] ${label} failed:`, error);
+    } finally {
+      isRunning = false;
     }
-  }, intervalMs);
+  };
+
+  runSafely('Initial run');
+
+  const intervalMs = intervalMinutes * 60 * 1000;
+  const timer = setInterval(() => runSafely('Scheduled run'), intervalMs);
   if (timer && typeof timer.unref === 'function') {
     timer.unref();
   }
+  return timer;
 };
 
 module.exports = {

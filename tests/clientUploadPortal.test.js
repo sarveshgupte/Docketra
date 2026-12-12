@@ -74,9 +74,12 @@ async function runClientUploadPortalTests() {
 
     assert.ok(session.token, 'Upload token generated');
 
-    // Test Scheduler Processing for Expired Pended Dockets (Day 10 Expiry)
-    const result = await processExpiredPendedDockets();
-    assert.strictEqual(result.processedCount, 1, '1 expired session processed');
+    // Test Scheduler Processing for Expired Pended Dockets concurrently (atomic claim)
+    const [resultA, resultB] = await Promise.all([
+      processExpiredPendedDockets(),
+      processExpiredPendedDockets(),
+    ]);
+    assert.strictEqual(resultA.processedCount + resultB.processedCount, 1, 'exactly 1 expired session claimed across concurrent runs');
 
     // Verify Docket Unpended
     const updatedDocket = await Case.findOne({ _id: pendedCase._id });

@@ -4,7 +4,11 @@ const DocketAudit = require('../src/models/DocketAudit.model');
 const docketAuditService = require('../src/services/docketAudit.service');
 const mongoose = require('mongoose');
 const Case = require('../src/models/Case.model');
-const { reopenDuePending } = require('../src/services/docketWorkflow.service');
+const Client = require('../src/models/Client.model');
+const Comment = require('../src/models/Comment.model');
+const UploadSession = require('../src/models/UploadSession.model');
+const emailService = require('../src/services/email.service');
+const { reopenDuePending, processExpiredPendedDockets } = require('../src/services/docketWorkflow.service');
 const { REASON_CODES } = require('../src/services/pilotDiagnostics.service');
 
 async function testCanonicalAuditShape() {
@@ -50,6 +54,8 @@ async function testReopenMovesToWorkbenchWithAudit() {
   const originalUpdateOne = Case.updateOne;
   const originalLogDocketEvent = docketAuditService.logDocketEvent;
   const originalCreateLog = docketAuditService.createLog;
+
+  const originalReadyState = mongoose.connection.readyState;
 
   let updatePayload = null;
   let observedFindFilter = null;
@@ -106,9 +112,136 @@ async function testReopenMovesToWorkbenchWithAudit() {
   } finally {
     if (originalMongoUri) process.env.MONGO_URI = originalMongoUri;
     if (originalMongodbUri) process.env.MONGODB_URI = originalMongodbUri;
+    mongoose.connection.readyState = originalReadyState;
 
     Case.find = originalFind;
     Case.updateOne = originalUpdateOne;
+    docketAuditService.logDocketEvent = originalLogDocketEvent;
+    docketAuditService.createLog = originalCreateLog;
+  }
+}
+
+async function testConcurrentReopenClaimsOnce() {
+  const originalMongoUri = process.env.MONGO_URI;
+  const originalMongodbUri = process.env.MONGODB_URI;
+  delete process.env.MONGO_URI;
+  delete process.env.MONGODB_URI;
+
+  const originalFind = Case.find;
+  const originalUpdateOne = Case.updateOne;
+  const originalLogDocketEvent = docketAuditService.logDocketEvent;
+  const originalCreateLog = docketAuditService.createLog;
+
+  const originalReadyState = mongoose.connection.readyState;
+  let auditCount = 0;
+  let docStatus = 'PENDING';
+
+  try {
+    mongoose.connection.readyState = 1;
+    Case.find = async () => [{
+      _id: 'doc-race',
+      caseId: 'CASE-RACE',
+      firmId: 'FIRM-RACE',
+      status: docStatus,
+      pendingUntil: new Date(Date.now() - 1000),
+    }];
+    Case.updateOne = async (filter, update) => {
+      const allowedStatuses = filter?.status?.$in || [];
+      if (!allowedStatuses.includes(docStatus)) {
+        return { acknowledged: true, modifiedCount: 0 };
+      }
+      docStatus = update?.$set?.status || 'UNASSIGNED';
+      return { acknowledged: true, modifiedCount: 1 };
+    };
+    docketAuditService.logDocketEvent = async (payload) => {
+      auditCount += 1;
+      return payload;
+    };
+    docketAuditService.createLog = async (payload) => payload;
+
+    const [resA, resB] = await Promise.all([
+      reopenDuePending({ enforceWorkingDays: false }),
+      reopenDuePending({ enforceWorkingDays: false }),
+    ]);
+
+    assert.strictEqual(resA.count + resB.count, 1);
+    assert.strictEqual(auditCount, 1);
+  } finally {
+    if (originalMongoUri) process.env.MONGO_URI = originalMongoUri;
+    if (originalMongodbUri) process.env.MONGODB_URI = originalMongodbUri;
+    mongoose.connection.readyState = originalReadyState;
+    Case.find = originalFind;
+    Case.updateOne = originalUpdateOne;
+    docketAuditService.logDocketEvent = originalLogDocketEvent;
+    docketAuditService.createLog = originalCreateLog;
+  }
+}
+
+async function testConcurrentExpiredPendedSessionsClaimOnce() {
+  const originalFindOneAndUpdate = UploadSession.findOneAndUpdate;
+  const originalSessionUpdateOne = UploadSession.updateOne;
+  const originalCaseFindOne = Case.findOne;
+  const originalCaseUpdateOne = Case.updateOne;
+  const originalCommentCreate = Comment.create;
+  const originalSendEmail = emailService.sendEmail;
+  const originalLogDocketEvent = docketAuditService.logDocketEvent;
+  const originalCreateLog = docketAuditService.createLog;
+
+  let sessionActive = true;
+  let caseStatus = 'PENDING';
+  let emailsSent = 0;
+  let commentsCreated = 0;
+  let auditsWritten = 0;
+
+  try {
+    UploadSession.findOneAndUpdate = async (filter, update) => {
+      if (!filter?.isActive || !sessionActive) return null;
+      sessionActive = false;
+      return {
+        _id: 'sess-race',
+        firmId: 'FIRM-RACE',
+        docketId: 'CASE-SESS',
+        token: 'tok-1',
+        senderEmail: 'client@example.com',
+        reminderSent: false,
+        isActive: !update?.$set?.isActive === false ? true : false,
+      };
+    };
+    UploadSession.updateOne = async () => ({ acknowledged: true, modifiedCount: 1 });
+    Case.findOne = async () => ({
+      _id: 'case-sess-1',
+      caseId: 'CASE-SESS',
+      caseNumber: 'CASE-SESS',
+      firmId: 'FIRM-RACE',
+      status: caseStatus,
+      assignedToXID: null,
+    });
+    Case.updateOne = async (filter, update) => {
+      if (filter?.status !== caseStatus) return { acknowledged: true, modifiedCount: 0 };
+      caseStatus = update?.$set?.status;
+      return { acknowledged: true, modifiedCount: 1 };
+    };
+    Comment.create = async () => { commentsCreated += 1; return {}; };
+    emailService.sendEmail = async () => { emailsSent += 1; return { success: true }; };
+    docketAuditService.logDocketEvent = async (payload) => { auditsWritten += 1; return payload; };
+    docketAuditService.createLog = async (payload) => payload;
+
+    const [resA, resB] = await Promise.all([
+      processExpiredPendedDockets(),
+      processExpiredPendedDockets(),
+    ]);
+
+    assert.strictEqual(resA.processedCount + resB.processedCount, 1);
+    assert.strictEqual(emailsSent, 1);
+    assert.strictEqual(commentsCreated, 1);
+    assert.strictEqual(auditsWritten, 1);
+  } finally {
+    UploadSession.findOneAndUpdate = originalFindOneAndUpdate;
+    UploadSession.updateOne = originalSessionUpdateOne;
+    Case.findOne = originalCaseFindOne;
+    Case.updateOne = originalCaseUpdateOne;
+    Comment.create = originalCommentCreate;
+    emailService.sendEmail = originalSendEmail;
     docketAuditService.logDocketEvent = originalLogDocketEvent;
     docketAuditService.createLog = originalCreateLog;
   }
@@ -118,6 +251,8 @@ async function run() {
   try {
     await testCanonicalAuditShape();
     await testReopenMovesToWorkbenchWithAudit();
+    await testConcurrentReopenClaimsOnce();
+    await testConcurrentExpiredPendedSessionsClaimOnce();
     console.log('Docket audit integrity tests passed.');
   } catch (error) {
     console.error('Docket audit integrity tests failed:', error);
