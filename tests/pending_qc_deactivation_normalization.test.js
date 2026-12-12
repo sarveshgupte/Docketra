@@ -22,7 +22,7 @@ const svc = require('../src/services/docketWorkflow.service');
     { _id: '2', caseId: 'C2', firmId: 'F1', assignedToXID: null }
   ]);
   CaseMock.updateOne = async (_f, u) => { updatePayloads.push(u); return { modifiedCount: 1 }; };
-  await svc.reopenDuePending();
+  await svc.reopenDuePending({ enforceWorkingDays: false });
   assert.strictEqual(updatePayloads[0].$set.status, 'IN_PROGRESS');
   assert.strictEqual(updatePayloads[0].$set.queueType, 'PERSONAL');
   assert.strictEqual(updatePayloads[0].$set.state, 'IN_PROGRESS');

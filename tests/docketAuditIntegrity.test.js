@@ -82,7 +82,7 @@ async function testReopenMovesToWorkbenchWithAudit() {
       return payload;
     };
 
-    const result = await reopenDuePending();
+    const result = await reopenDuePending({ enforceWorkingDays: false });
     assert.ok(
       observedFindFilter?.status === 'PENDING' ||
       (observedFindFilter?.status?.$in && observedFindFilter.status.$in.includes('PENDING')) ||

@@ -37,7 +37,7 @@ const DocketRoute = require('../src/models/DocketRoute.model');
   Case.find = async () => ([{ _id:'1', caseId:'D3', firmId:'F1', assignedToXID:null }]);
   Case.updateOne = async (_f,u)=>{updates.push(u); return {modifiedCount:1};};
   notifications.length=0;
-  await wf.reopenDuePending();
+  await wf.reopenDuePending({ enforceWorkingDays: false });
   assert.equal(updates[0].$set.state, 'IN_WB');
   assert.equal(updates[0].$set.queueType, 'GLOBAL');
   assert.equal(notifications.some(n=>n.type==='PENDED_DOCKET_REOPENED'), false);
