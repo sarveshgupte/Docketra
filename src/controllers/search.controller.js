@@ -78,9 +78,46 @@ const logSlowWorklistQuery = ({ req = null, queryName, durationMs, firmId, userX
  * PR: Fix Pended Case Visibility - Added caseActionService import for auto-reopen
  */
 
+const DEFAULT_GLOBAL_SEARCH_LIMIT = 50;
+const MAX_GLOBAL_SEARCH_LIMIT = 100;
+
+const withEmployeeCaseVisibility = (baseCondition, user, isAdmin) => {
+  if (isAdmin) return baseCondition;
+  return {
+    $and: [
+      baseCondition,
+      {
+        $or: [
+          { assignedToXID: user.xID }, // CANONICAL: Match by xID in assignedToXID field
+          { category: { $in: user.allowedCategories } },
+        ],
+      },
+    ],
+  };
+};
+
+const findRelatedCaseIds = async ({ Model, textQuery, regexQuery, limit, req, textSource, regexSource }) => {
+  try {
+    return await Model.find(
+      enforceTenantScope(textQuery, req, { source: textSource }),
+      { score: { $meta: 'textScore' } }
+    )
+      .sort({ score: { $meta: 'textScore' }, createdAt: -1 })
+      .limit(limit)
+      .select('caseId')
+      .lean();
+  } catch {
+    return Model.find(enforceTenantScope(regexQuery, req, { source: regexSource }))
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .select('caseId')
+      .lean();
+  }
+};
+
 /**
  * Global Search
- * GET /api/search?q=term
+ * GET /api/search?q=term&limit=50
  * 
  * Search across all cases accessible to the user
  * Search fields: caseId, clientId, clientName, category, comment text, attachment fileName
@@ -96,7 +133,11 @@ const logSlowWorklistQuery = ({ req = null, queryName, durationMs, firmId, userX
  */
 const globalSearch = async (req, res) => {
   try {
-    const { q } = req.query;
+    const { q, limit } = req.query;
+    const parsedLimit = Number.parseInt(limit, 10);
+    const resultLimit = Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.min(parsedLimit, MAX_GLOBAL_SEARCH_LIMIT)
+      : DEFAULT_GLOBAL_SEARCH_LIMIT;
     
     // Get authenticated user from req.user (set by auth middleware)
     const user = req.user;
@@ -129,125 +170,90 @@ const globalSearch = async (req, res) => {
     // Escape special regex characters to prevent ReDoS (Regular Expression Denial of Service)
     const escapedSearchTerm = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    // Build search query
-    let caseQuery = {};
-    
-    // Search in case fields (caseId, clientName, category)
     const caseSearchConditions = [
       { caseId: { $regex: escapedSearchTerm, $options: 'i' } },
       { clientName: { $regex: escapedSearchTerm, $options: 'i' } },
       { category: { $regex: escapedSearchTerm, $options: 'i' } },
     ];
-    
-    // Include clientId if it exists on the model
     if (searchTerm) {
       caseSearchConditions.push({ clientId: { $regex: escapedSearchTerm, $options: 'i' } });
     }
-    
-    // Find cases matching direct fields
-    if (isAdmin) {
-      caseQuery = { $or: caseSearchConditions };
-    } else {
-      // Employee: Only see assigned or allowed category cases
-      // PR #42: Use xID for assignment matching
-      // PR: xID Canonicalization - Use assignedToXID field
-      caseQuery = {
-        $and: [
-          { $or: caseSearchConditions },
-          {
-            $or: [
-              { assignedToXID: user.xID }, // CANONICAL: Match by xID in assignedToXID field
-              { category: { $in: user.allowedCategories } },
-            ],
-          },
-        ],
-      };
-    }
-    
-    // 💡 What: Replaced sequential database queries with concurrent execution using Promise.all().
-    // 🎯 Why: Mitigates compounding latency from independent collection searches (Cases, Comments, Attachments).
-    // 📊 Impact: O(1) concurrent latency instead of O(N) sequential DB query latency.
+
+    const caseQuery = withEmployeeCaseVisibility({ $or: caseSearchConditions }, user, isAdmin);
+    const relatedLimit = resultLimit;
+
+    // 💡 What: Bounded concurrent database queries with MongoDB-side sort & limit.
+    // 🎯 Why: Prevents loading unbounded collections into memory on broad search terms.
     const [casesFromDirectSearch, commentsWithMatches, attachmentsWithMatches] = await Promise.all([
       Case.find(enforceTenantScope(caseQuery, req, { source: 'search.global.direct' }))
+        .sort({ createdAt: -1 })
+        .limit(resultLimit)
         .select('caseId title status category clientId clientName createdAt createdBy')
         .lean(),
-      Comment.find(
-        enforceTenantScope({ $text: { $search: searchTerm } }, req, { source: 'search.comments.text' }),
-        { score: { $meta: 'textScore' } }
-      ).select('caseId').lean().catch(() =>
-        Comment.find(
-          enforceTenantScope({ text: { $regex: escapedSearchTerm, $options: 'i' } }, req, { source: 'search.comments.regex' })
-        ).select('caseId').lean()
-      ),
-      Attachment.find(
-        enforceTenantScope({ $text: { $search: searchTerm } }, req, { source: 'search.attachments.text' }),
-        { score: { $meta: 'textScore' } }
-      ).select('caseId').lean().catch(() =>
-        Attachment.find(
-          enforceTenantScope({ fileName: { $regex: escapedSearchTerm, $options: 'i' } }, req, { source: 'search.attachments.regex' })
-        ).select('caseId').lean()
-      )
+      findRelatedCaseIds({
+        Model: Comment,
+        textQuery: { $text: { $search: searchTerm } },
+        regexQuery: { text: { $regex: escapedSearchTerm, $options: 'i' } },
+        limit: relatedLimit,
+        req,
+        textSource: 'search.comments.text',
+        regexSource: 'search.comments.regex',
+      }),
+      findRelatedCaseIds({
+        Model: Attachment,
+        textQuery: { $text: { $search: searchTerm } },
+        regexQuery: { fileName: { $regex: escapedSearchTerm, $options: 'i' } },
+        limit: relatedLimit,
+        req,
+        textSource: 'search.attachments.text',
+        regexSource: 'search.attachments.regex',
+      }),
     ]);
-    
-    // Collect unique caseIds from comments and attachments
-    const caseIdsFromComments = [...new Set(commentsWithMatches.map(c => c.caseId))];
-    const caseIdsFromAttachments = [...new Set(attachmentsWithMatches.map(a => a.caseId))];
-    const caseIdsFromRelated = [...new Set([...caseIdsFromComments, ...caseIdsFromAttachments])];
-    
+
+    // Collect unique caseIds from comments and attachments (bounded)
+    const caseIdsFromComments = commentsWithMatches.map((c) => c.caseId);
+    const caseIdsFromAttachments = attachmentsWithMatches.map((a) => a.caseId);
+    const caseIdsFromRelated = [...new Set([...caseIdsFromComments, ...caseIdsFromAttachments])].slice(0, resultLimit);
+
     // Find cases by these caseIds with visibility rules
     let casesFromRelated = [];
     if (caseIdsFromRelated.length > 0) {
-      let relatedQuery = { caseId: { $in: caseIdsFromRelated } };
-      
-      if (!isAdmin) {
-        // Apply employee visibility rules
-        // PR #42: Use xID for assignment matching
-        // PR: xID Canonicalization - Use assignedToXID field
-        relatedQuery = {
-            $and: [
-              { caseId: { $in: caseIdsFromRelated } },
-            {
-              $or: [
-                { assignedToXID: user.xID }, // CANONICAL: Match by xID in assignedToXID field
-                { category: { $in: user.allowedCategories } },
-              ],
-            },
-          ],
-        };
-      }
-      
+      const relatedQuery = withEmployeeCaseVisibility({ caseId: { $in: caseIdsFromRelated } }, user, isAdmin);
       casesFromRelated = await Case.find(enforceTenantScope(relatedQuery, req, { source: 'search.global.related' }))
+        .sort({ createdAt: -1 })
+        .limit(resultLimit)
         .select('caseId title status category clientId clientName createdAt createdBy')
         .lean();
     }
-    
+
     // Merge results and remove duplicates
     const allCases = [...casesFromDirectSearch, ...casesFromRelated];
     const uniqueCases = [];
     const seenCaseIds = new Set();
-    
+
     for (const c of allCases) {
       if (!seenCaseIds.has(c.caseId)) {
         seenCaseIds.add(c.caseId);
         uniqueCases.push(c);
       }
     }
-    
-    // Sort by createdAt descending
+
+    // Sort merged results by createdAt descending and enforce requested limit
     uniqueCases.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    
+    const boundedCases = uniqueCases.slice(0, resultLimit);
+
     // Log case list view for audit
     await logCaseListViewed({
       viewerXID: user.xID,
       filters: { searchQuery: searchTerm },
       listType: 'GLOBAL_SEARCH',
-      resultCount: uniqueCases.length,
+      resultCount: boundedCases.length,
       req,
     });
-    
+
     res.json({
       success: true,
-      data: uniqueCases.map(c => ({
+      data: boundedCases.map(c => ({
         caseId: c.caseId,
         title: c.title,
         status: c.status,
