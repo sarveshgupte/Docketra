@@ -1,5 +1,11 @@
 const crypto = require('crypto');
+const fs = require('fs').promises;
+const path = require('path');
 const log = require('../utils/log');
+const { cleanupTempFile } = require('../utils/tempFile');
+
+const MAX_WHATSAPP_MEDIA_BYTES = 10 * 1024 * 1024;
+const inFlightDedupeKeys = new Set();
 
 /**
  * Normalizes any Indian/international phone number into standard comparison formats:
@@ -265,16 +271,119 @@ async function resolveClientAndDocket({ senderPhone, caption = '', firmId = null
 }
 
 /**
+ * Downloads inbound WhatsApp media binary via Meta Cloud API to a firm-scoped temp file.
+ * Returns { localPath, originalName, mimeType, size, checksum }.
+ */
+async function downloadWhatsAppMedia({
+  mediaId,
+  filename,
+  mimeType,
+  firmId,
+  accessToken,
+  maxBytes = MAX_WHATSAPP_MEDIA_BYTES,
+  fetchImpl = fetch,
+}) {
+  const token = accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  if (!mediaId) {
+    throw new Error('WhatsApp mediaId is required');
+  }
+  if (!token) {
+    throw new Error('MISSING_WHATSAPP_CREDENTIALS');
+  }
+
+  const headers = { Authorization: `Bearer ${token}` };
+  const metaResponse = await fetchImpl(
+    `https://graph.facebook.com/v19.0/${encodeURIComponent(mediaId)}`,
+    { method: 'GET', headers, signal: AbortSignal.timeout(10000) }
+  );
+  if (!metaResponse.ok) {
+    throw new Error(`Meta media lookup failed (${metaResponse.status})`);
+  }
+
+  const meta = await metaResponse.json();
+  if (!meta || !meta.url) {
+    throw new Error('Meta media lookup returned no download URL');
+  }
+
+  const binaryResponse = await fetchImpl(meta.url, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!binaryResponse.ok) {
+    throw new Error(`Meta media download failed (${binaryResponse.status})`);
+  }
+
+  const arrayBuffer = await binaryResponse.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  if (buffer.length === 0) {
+    throw new Error('Downloaded WhatsApp media file is empty');
+  }
+  if (buffer.length > maxBytes) {
+    throw new Error(`Downloaded WhatsApp media exceeds max size of ${maxBytes} bytes`);
+  }
+
+  const resolvedName = path.basename(String(filename || `WhatsApp_${mediaId}`)).replace(/[^\w.\-() ]+/g, '_') || `WhatsApp_${mediaId}`;
+  const firmSegment = String(firmId || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const tmpDir = path.join(__dirname, '../../uploads/tmp', firmSegment);
+  await fs.mkdir(tmpDir, { recursive: true });
+
+  const localPath = path.join(tmpDir, `wa-${Date.now()}-${crypto.randomUUID()}-${resolvedName}`);
+  await fs.writeFile(localPath, buffer);
+
+  const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
+  return {
+    localPath,
+    originalName: resolvedName,
+    mimeType: meta.mime_type || mimeType || 'application/octet-stream',
+    size: buffer.length,
+    checksum,
+  };
+}
+
+/**
+ * Resolves the docket attachment folder ID in the firm's storage provider when configured.
+ */
+async function resolveTargetFolderId({ firmId, targetCase, cfsDriveService, StorageProviderFactory, Case }) {
+  try {
+    if (await cfsDriveService.validateCFSMetadata(targetCase.drive)) {
+      return cfsDriveService.getFolderIdForFileType(targetCase.drive, 'attachment') || null;
+    }
+
+    const provider = await StorageProviderFactory.getProvider(firmId);
+    const folderIds = await cfsDriveService.createCFSFolderStructure(
+      String(firmId),
+      targetCase.caseId || targetCase.caseNumber,
+      provider
+    );
+    targetCase.drive = folderIds;
+    await Case.updateOne(
+      { _id: targetCase._id, firmId: targetCase.firmId },
+      { $set: { drive: folderIds } }
+    );
+    return cfsDriveService.getFolderIdForFileType(folderIds, 'attachment') || null;
+  } catch (err) {
+    log.warn('WHATSAPP_INGESTION_FOLDER_UNAVAILABLE', {
+      firmId: String(firmId),
+      caseId: targetCase.caseId || targetCase.caseNumber,
+      error: err.message,
+    });
+    return null;
+  }
+}
+
+/**
  * Complete processor for an incoming WhatsApp media item:
- * Resolves client -> attaches file metadata -> writes comment -> optionally sends confirmation.
+ * Resolves client -> deduplicates -> downloads media -> stages CaseFile & storage upload -> logs audit -> sends confirmation.
  */
 async function processIncomingMediaItem(item, options = {}) {
-  const { senderPhone, mediaData, caption, contactName } = item;
+  const { senderPhone, mediaData, caption, contactName, msgId } = item;
   if (!mediaData) {
     return { success: false, reason: 'NO_MEDIA_ATTACHMENT' };
   }
 
-  const { client, targetCase } = await resolveClientAndDocket({
+  const resolveFn = options.resolveClientAndDocket || resolveClientAndDocket;
+  const { client, targetCase } = await resolveFn({
     senderPhone,
     caption,
     firmId: options.firmId || null,
@@ -290,58 +399,169 @@ async function processIncomingMediaItem(item, options = {}) {
     };
   }
 
-  const CaseFile = require('../models/CaseFile.model');
-  const Comment = require('../models/Comment.model');
+  const CaseFile = options.CaseFile || require('../models/CaseFile.model');
+  const Comment = options.Comment || require('../models/Comment.model');
+  const Case = options.Case || require('../models/Case.model');
+  const cfsDriveService = options.cfsDriveService || require('./cfsDrive.service');
+  const { StorageProviderFactory } = options.StorageProviderFactoryModule || require('./storage/StorageProviderFactory');
+  const { enqueueStorageJob, JOB_TYPES } = options.storageQueue || require('../queues/storage.queue');
 
-  // Create CaseFile record
-  const caseFile = await CaseFile.create({
-    caseId: targetCase.caseId || targetCase.caseNumber,
-    firmId: client.firmId,
-    fileName: mediaData.filename,
-    fileType: mediaData.mimeType,
-    fileSize: 0, // Pending download/streaming
-    source: 'WHATSAPP_INGESTION',
-    uploadedBy: 'CLIENT_WHATSAPP',
-    uploaderContact: senderPhone,
-    status: 'ready',
-    metadata: {
-      whatsAppMediaId: mediaData.id,
-      whatsAppSenderName: contactName || client.name,
-      whatsAppCaption: caption || null,
-      sha256: mediaData.sha256,
-    },
-  });
+  const externalMessageId = msgId ? String(msgId) : (mediaData.id ? String(mediaData.id) : null);
+  const dedupKey = externalMessageId ? `${String(client.firmId)}:${externalMessageId}` : null;
 
-  // Log on Docket audit activity trail
-  await Comment.create({
-    caseId: targetCase.caseId || targetCase.caseNumber,
-    firmId: client.firmId,
-    text: `[WhatsApp Auto-Ingestion] Received file "${mediaData.filename}" from ${contactName || client.name} (${senderPhone}). Saved to docket.`,
-    createdBy: 'system@docketshq.com',
-    createdByName: 'Docketra WhatsApp Bridge',
-  });
+  if (dedupKey && inFlightDedupeKeys.has(dedupKey)) {
+    return { success: true, status: 'DUPLICATE_SKIPPED', externalMessageId };
+  }
+  if (dedupKey) {
+    inFlightDedupeKeys.add(dedupKey);
+  }
 
-  // Send polite WhatsApp receipt confirmation
-  const confirmationText = buildConfirmationMessage({
-    clientName: contactName || client.name,
-    docketTitle: targetCase.title || `Docket #${targetCase.caseNumber || targetCase.caseId}`,
-    fileName: mediaData.filename,
-    firmName: options.firmName || 'Your Compliance Firm',
-  });
+  let downloaded = null;
+  try {
+    const dedupClauses = [
+      ...(externalMessageId ? [{ externalMessageId }] : []),
+      ...(mediaData.id ? [{ whatsAppMediaId: String(mediaData.id) }] : []),
+    ];
+    if (dedupClauses.length > 0) {
+      const existing = await CaseFile.findOne({
+        firmId: client.firmId,
+        $or: dedupClauses,
+      }).select('_id').lean();
+      if (existing) {
+        log.info('WHATSAPP_INGESTION_DUPLICATE_SKIPPED', {
+          firmId: String(client.firmId),
+          externalMessageId,
+          whatsAppMediaId: mediaData.id,
+        });
+        return {
+          success: true,
+          status: 'DUPLICATE_SKIPPED',
+          fileId: existing._id,
+          externalMessageId,
+        };
+      }
+    }
 
-  await sendWhatsAppMessage({
-    to: senderPhone,
-    text: confirmationText,
-    phoneNumberId: item.businessPhoneNumberId,
-  });
+    const downloadFn = options.downloadWhatsAppMedia || downloadWhatsAppMedia;
+    try {
+      downloaded = await downloadFn({
+        mediaId: mediaData.id,
+        filename: mediaData.filename,
+        mimeType: mediaData.mimeType,
+        firmId: client.firmId,
+        accessToken: options.accessToken,
+        fetchImpl: options.fetchImpl,
+      });
+    } catch (downloadErr) {
+      log.error('WHATSAPP_INGESTION_MEDIA_DOWNLOAD_FAILED', {
+        firmId: String(client.firmId),
+        mediaId: mediaData.id,
+        error: downloadErr.message,
+      });
+      return {
+        success: false,
+        status: 'MEDIA_DOWNLOAD_FAILED',
+        reason: downloadErr.message,
+      };
+    }
 
-  return {
-    success: true,
-    status: 'AUTO_FILED',
-    fileId: caseFile._id,
-    caseId: targetCase.caseId || targetCase.caseNumber,
-    clientId: client.clientId,
-  };
+    const caseIdentifier = targetCase.caseId || targetCase.caseNumber;
+    const targetFolderId = await resolveTargetFolderId({
+      firmId: client.firmId,
+      targetCase,
+      cfsDriveService,
+      StorageProviderFactory,
+      Case,
+    });
+
+    let caseFile;
+    try {
+      caseFile = await CaseFile.create({
+        firmId: client.firmId,
+        caseId: caseIdentifier,
+        clientId: client.clientId,
+        localPath: downloaded.localPath,
+        originalName: downloaded.originalName,
+        mimeType: downloaded.mimeType,
+        size: downloaded.size,
+        checksum: downloaded.checksum,
+        targetFolderId,
+        uploadStatus: 'pending',
+        source: 'whatsapp_intake',
+        description: caption ? String(caption).trim() : `WhatsApp document from ${contactName || client.name}`,
+        createdBy: 'system@docketshq.com',
+        createdByXID: 'CLIENT',
+        createdByName: `${contactName || client.name} (WhatsApp)`,
+        ...(externalMessageId ? { externalMessageId } : {}),
+        ...(mediaData.id ? { whatsAppMediaId: String(mediaData.id) } : {}),
+      });
+    } catch (createErr) {
+      await cleanupTempFile(downloaded.localPath);
+      downloaded = null;
+      if (createErr && createErr.code === 11000) {
+        log.info('WHATSAPP_INGESTION_DUPLICATE_SKIPPED', {
+          firmId: String(client.firmId),
+          externalMessageId,
+          whatsAppMediaId: mediaData.id,
+        });
+        return {
+          success: true,
+          status: 'DUPLICATE_SKIPPED',
+          externalMessageId,
+        };
+      }
+      throw createErr;
+    }
+
+    let queuedUpload = false;
+    if (targetFolderId) {
+      const enqueued = await enqueueStorageJob(JOB_TYPES.UPLOAD_FILE, {
+        firmId: String(client.firmId),
+        provider: 'google',
+        caseId: caseIdentifier,
+        folderId: targetFolderId,
+        fileId: caseFile._id,
+      });
+      queuedUpload = Boolean(enqueued);
+    }
+
+    await Comment.create({
+      caseId: caseIdentifier,
+      firmId: String(client.firmId),
+      text: `[WhatsApp Auto-Ingestion] Received file "${downloaded.originalName}" from ${contactName || client.name} (${senderPhone}). Queued for docket archive.`,
+      createdBy: 'system@docketshq.com',
+      createdByXID: 'CLIENT',
+      createdByName: 'Docketra WhatsApp Bridge',
+    });
+
+    const confirmationText = buildConfirmationMessage({
+      clientName: contactName || client.name,
+      docketTitle: targetCase.title || `Docket #${targetCase.caseNumber || targetCase.caseId}`,
+      fileName: downloaded.originalName,
+      firmName: options.firmName || 'Your Compliance Firm',
+    });
+
+    const sendReplyFn = options.sendWhatsAppMessage || sendWhatsAppMessage;
+    await sendReplyFn({
+      to: senderPhone,
+      text: confirmationText,
+      phoneNumberId: item.businessPhoneNumberId,
+    });
+
+    return {
+      success: true,
+      status: 'AUTO_FILED',
+      fileId: caseFile._id,
+      fileSize: downloaded.size,
+      queuedUpload,
+      caseId: caseIdentifier,
+      clientId: client.clientId,
+    };
+  } finally {
+    if (dedupKey) {
+      inFlightDedupeKeys.delete(dedupKey);
+    }
+  }
 }
 
 module.exports = {
@@ -351,6 +571,8 @@ module.exports = {
   extractIncomingMedia,
   buildConfirmationMessage,
   sendWhatsAppMessage,
+  downloadWhatsAppMedia,
+  resolveTargetFolderId,
   resolveClientAndDocket,
   processIncomingMediaItem,
 };

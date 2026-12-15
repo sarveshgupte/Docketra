@@ -117,6 +117,14 @@ const caseFileSchema = new mongoose.Schema(
       enum: ['upload', 'client_cfs', 'CLIENT_UPLOAD', 'WHATSAPP_FORWARD', 'whatsapp_forward', 'whatsapp_intake'],
       default: 'upload',
     },
+    externalMessageId: {
+      type: String,
+      trim: true,
+    },
+    whatsAppMediaId: {
+      type: String,
+      trim: true,
+    },
   },
   {
     timestamps: true,
@@ -126,6 +134,14 @@ const caseFileSchema = new mongoose.Schema(
 caseFileSchema.index({ firmId: 1, caseId: 1 });
 caseFileSchema.index({ firmId: 1, checksum: 1 });
 caseFileSchema.index({ firmId: 1, attachmentId: 1 }, { sparse: true, unique: true });
+caseFileSchema.index(
+  { firmId: 1, externalMessageId: 1 },
+  { unique: true, partialFilterExpression: { externalMessageId: { $type: 'string' } } }
+);
+caseFileSchema.index(
+  { firmId: 1, whatsAppMediaId: 1 },
+  { unique: true, partialFilterExpression: { whatsAppMediaId: { $type: 'string' } } }
+);
 caseFileSchema.index(
   { cleanupAt: 1 },
   { expireAfterSeconds: 0, partialFilterExpression: { cleanupAt: { $type: 'date' } } }

@@ -30,6 +30,25 @@ function verifyWebhook(req, res) {
   return res.status(403).json({ success: false, message: 'Forbidden: Verification token mismatch' });
 }
 
+async function processWebhookItems(items, options = {}) {
+  const processor = options.processIncomingMediaItem || processIncomingMediaItem;
+  const results = [];
+  for (const item of items) {
+    try {
+      const result = await processor(item);
+      results.push(result);
+    } catch (err) {
+      log.error('WHATSAPP_INGESTION_ITEM_ERROR', {
+        error: err.message,
+        sender: item.senderPhone,
+        msgId: item.msgId,
+      });
+      results.push({ success: false, error: err.message });
+    }
+  }
+  return results;
+}
+
 /**
  * POST /api/webhooks/whatsapp
  * Inbound event receiver for incoming WhatsApp messages and document attachments.
@@ -48,28 +67,23 @@ async function handleWebhook(req, res) {
 
   // Meta requires a prompt 200 OK response within 5 seconds to avoid retries
   const payload = req.body;
-  const items = extractIncomingMedia(payload);
+  const mediaItems = (extractIncomingMedia(payload) || []).filter((item) => item && item.mediaData);
 
-  if (!items || items.length === 0) {
-    return res.status(200).json({ success: true, processed: 0 });
+  if (mediaItems.length === 0) {
+    return res.status(200).json({ success: true, accepted: 0, queued: false });
   }
 
-  // Process items in background without blocking Meta's response
-  const results = [];
-  for (const item of items) {
-    try {
-      const result = await processIncomingMediaItem(item);
-      results.push(result);
-    } catch (err) {
-      log.error('WHATSAPP_INGESTION_ITEM_ERROR', { error: err.message, sender: item.senderPhone });
-      results.push({ success: false, error: err.message });
-    }
-  }
+  res.status(200).json({ success: true, accepted: mediaItems.length, queued: true });
 
-  return res.status(200).json({ success: true, processed: items.length, results });
+  setImmediate(() => {
+    processWebhookItems(mediaItems).catch((err) => {
+      log.error('WHATSAPP_INGESTION_BATCH_ERROR', { error: err.message });
+    });
+  });
 }
 
 module.exports = {
   verifyWebhook,
   handleWebhook,
+  processWebhookItems,
 };
