@@ -50,9 +50,128 @@ function run() {
   console.log('notificationSocketSessionLifecycle behavior tests passed');
 }
 
-try {
+async function testCrossInstanceRedisBusFanout() {
+  const { EventEmitter } = require('events');
+  const redisConfigPath = require.resolve('../src/config/redis');
+  const servicePath = require.resolve('../src/services/notificationSocket.service');
+  const origRedisCache = require.cache[redisConfigPath];
+  const origServiceCache = require.cache[servicePath];
+
+  const published = [];
+  const subscribedChannels = [];
+  let subscriberInstance = null;
+  const fakeRedis = new EventEmitter();
+  fakeRedis.status = 'connecting';
+  fakeRedis.publish = async (channel, payload) => {
+    published.push({ channel, payload: JSON.parse(payload) });
+    return 1;
+  };
+  fakeRedis.duplicate = () => {
+    const sub = new EventEmitter();
+    sub.status = 'ready';
+    sub.subscribe = async (channel) => {
+      subscribedChannels.push(channel);
+    };
+    sub.disconnect = () => {};
+    subscriberInstance = sub;
+    return sub;
+  };
+
+  try {
+    require.cache[redisConfigPath] = {
+      id: redisConfigPath,
+      filename: redisConfigPath,
+      loaded: true,
+      exports: {
+        getRedisClient: () => fakeRedis,
+        isRedisReady: () => fakeRedis.status === 'ready',
+      },
+    };
+    delete require.cache[servicePath];
+
+    const svc = require('../src/services/notificationSocket.service');
+    const emittedRooms = [];
+    const socketA = createSocket('a', { firmId: 'firm-1', userMongoId: 'u-1', userId: 'X000001' });
+    svc.__private.setIoInstanceForTests({
+      to: (room) => ({
+        emit: (eventName, payload) => emittedRooms.push({ room, eventName, payload }),
+      }),
+      sockets: { sockets: new Map([['a', socketA]]) },
+    });
+
+    // Delayed Redis ready triggers subscription cleanly
+    const earlySub = await svc.__private.ensureSocketBusSubscription();
+    assert.strictEqual(earlySub, null);
+    assert.strictEqual(subscribedChannels.length, 0);
+
+    fakeRedis.status = 'ready';
+    fakeRedis.emit('ready');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepStrictEqual(subscribedChannels, [svc.__private.SOCKET_BUS_CHANNEL]);
+
+    // Local emit + disconnect also publish to Redis bus for sibling servers
+    svc.emitUserNotification({
+      firmId: 'firm-1',
+      userId: 'X000001',
+      notification: { _id: 'n1', type: 'DOCKET', title: 'Assigned', message: 'Check docket', createdAt: '2026-01-01T00:00:00Z' },
+    });
+    svc.disconnectUserSockets({ firmId: 'firm-1', userMongoId: 'u-1' });
+    assert.strictEqual(emittedRooms.length, 1);
+    assert.strictEqual(socketA.disconnectCalls, 1);
+    assert.strictEqual(published.length, 2);
+    assert.strictEqual(published[0].payload.type, 'notification:new');
+    assert.strictEqual(published[1].payload.type, 'disconnect:user');
+
+    // Message from another instance delivers locally to socket room and disconnects target socket
+    const remoteSocket = createSocket('remote-1', { firmId: 'firm-1', userMongoId: 'u-2', userId: 'X000002' });
+    svc.__private.setIoInstanceForTests({
+      to: (room) => ({
+        emit: (eventName, payload) => emittedRooms.push({ room, eventName, payload }),
+      }),
+      sockets: { sockets: new Map([['remote-1', remoteSocket]]) },
+    });
+
+    subscriberInstance.emit(
+      'message',
+      svc.__private.SOCKET_BUS_CHANNEL,
+      JSON.stringify({
+        origin: 'other-server-instance',
+        type: 'notification:new',
+        data: { firmId: 'firm-1', userId: 'X000002', payload: { id: 'n2', title: 'Remote' } },
+      })
+    );
+    subscriberInstance.emit(
+      'message',
+      svc.__private.SOCKET_BUS_CHANNEL,
+      JSON.stringify({
+        origin: 'other-server-instance',
+        type: 'disconnect:user',
+        data: { firmId: 'firm-1', userXid: 'X000002' },
+      })
+    );
+
+    assert.strictEqual(emittedRooms.length, 2);
+    assert.strictEqual(emittedRooms[1].room, 'notifications:firm-1:X000002');
+    assert.strictEqual(emittedRooms[1].payload.id, 'n2');
+    assert.strictEqual(remoteSocket.disconnectCalls, 1);
+
+    svc.__private.resetSocketSchedulerForTests();
+    svc.__private.setIoInstanceForTests(null);
+  } finally {
+    if (origRedisCache) require.cache[redisConfigPath] = origRedisCache;
+    else delete require.cache[redisConfigPath];
+    if (origServiceCache) require.cache[servicePath] = origServiceCache;
+    else delete require.cache[servicePath];
+  }
+}
+
+async function main() {
   run();
-} catch (error) {
+  await testCrossInstanceRedisBusFanout();
+  console.log('notificationSocketSessionLifecycle cross-instance tests passed');
+}
+
+main().catch((error) => {
   console.error(error);
   process.exit(1);
-}
+});

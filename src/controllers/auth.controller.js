@@ -478,26 +478,10 @@ const FORGOT_PASSWORD_OTP_EXPIRY_MINUTES = 10;
 const FORGOT_PASSWORD_OTP_LOCK_MINUTES = 10;
 const FORGOT_PASSWORD_OTP_RESEND_COOLDOWN_SECONDS = 30;
 const LOGIN_OTP_COOLDOWN_SECONDS = 30;
-const loginOtpCacheFallback = new Map();
-
-/**
- * Bug Fix: Evict expired keys from in-memory OTP fallback cache
- * to prevent creeping memory leaks on persistent staged/dev environments.
- */
-const cleanupExpiredCache = () => {
-  const now = Date.now();
-  for (const [key, value] of loginOtpCacheFallback.entries()) {
-    if (value && value.expiresAt <= now) {
-      loginOtpCacheFallback.delete(key);
-    }
-  }
-};
 
 const getAuthRedisClient = () => {
   const redis = getRedisClient();
-  if (!redis) return null;
-  if (process.env.NODE_ENV === 'production') return redis;
-  return isRedisReady() ? redis : null;
+  return redis && isRedisReady() ? redis : null;
 };
 
 const clearLoginOtpState = (user) => {
@@ -582,7 +566,6 @@ const getLoginOtpRedisKeys = (user) => {
   const firmId = String(user?.firmId || 'platform').trim();
   return {
     lockKey: `otp_lock:${firmId}:${userId}`,
-    otpKey: `otp:${firmId}:${userId}`,
   };
 };
 
@@ -604,58 +587,53 @@ const acquireLoginOtpCooldownLock = async (user) => {
     };
   }
 
-  cleanupExpiredCache(); // Evict expired entries to prevent memory leaks
+  log.warn('AUTH_LOGIN_OTP_COOLDOWN_REDIS_UNAVAILABLE', {
+    userId: user?._id ? String(user._id) : null,
+    firmId: user?.firmId ? String(user.firmId) : null,
+  });
 
-  const now = Date.now();
-  const current = loginOtpCacheFallback.get(lockKey);
-  if (current && current.expiresAt > now) {
-    return {
-      acquired: false,
-      retryAfter: Math.max(1, Math.ceil((current.expiresAt - now) / 1000)),
-    };
+  if (user?._id && mongoose.connection?.readyState === 1) {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - (LOGIN_OTP_COOLDOWN_SECONDS * 1000));
+    const claimed = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        ...(user.firmId ? { firmId: user.firmId } : {}),
+        $or: [
+          { loginOtpLastSentAt: null },
+          { loginOtpLastSentAt: { $lte: cutoff } },
+        ],
+      },
+      { $set: { loginOtpLastSentAt: now } },
+      { new: false }
+    );
+
+    if (!claimed) {
+      const latest = await User.findById(user._id).select('loginOtpLastSentAt').lean();
+      const lastMs = latest?.loginOtpLastSentAt ? new Date(latest.loginOtpLastSentAt).getTime() : now.getTime();
+      const retryAfter = Math.max(
+        1,
+        Math.ceil(((lastMs + (LOGIN_OTP_COOLDOWN_SECONDS * 1000)) - Date.now()) / 1000)
+      );
+      return { acquired: false, retryAfter };
+    }
+
+    user.loginOtpLastSentAt = now;
+    return { acquired: true, token, retryAfter: 0 };
   }
 
-  loginOtpCacheFallback.set(lockKey, {
-    token,
-    expiresAt: now + (LOGIN_OTP_COOLDOWN_SECONDS * 1000),
+  log.warn('AUTH_LOGIN_OTP_LOCK_NO_SHARED_STORE', {
+    userId: user?._id ? String(user._id) : null,
   });
   return { acquired: true, token, retryAfter: 0 };
 };
 
-const cacheLoginOtpState = async (user, { otpHash, otpExpiresAt }) => {
-  const { otpKey } = getLoginOtpRedisKeys(user);
-  const redis = getAuthRedisClient();
-  const payload = JSON.stringify({
-    otpHash,
-    otpExpiresAt: otpExpiresAt.toISOString(),
-    createdAt: new Date().toISOString(),
-  });
-
-  const otpTtlSeconds = Math.max(1, Math.ceil((otpExpiresAt.getTime() - Date.now()) / 1000));
-
-  if (redis) {
-    await redis.set(otpKey, payload, 'EX', otpTtlSeconds);
-    return;
-  }
-
-  cleanupExpiredCache(); // Evict expired entries to prevent memory leaks
-
-  loginOtpCacheFallback.set(otpKey, {
-    value: payload,
-    expiresAt: otpExpiresAt.getTime(),
-  });
-};
-
 const clearCachedLoginOtpState = async (user) => {
-  const { lockKey, otpKey } = getLoginOtpRedisKeys(user);
+  const { lockKey } = getLoginOtpRedisKeys(user);
   const redis = getAuthRedisClient();
   if (redis) {
-    await redis.del(lockKey, otpKey);
-    return;
+    await redis.del(lockKey);
   }
-
-  loginOtpCacheFallback.delete(lockKey);
-  loginOtpCacheFallback.delete(otpKey);
 };
 
 /**
@@ -752,7 +730,6 @@ const sendLoginOtpChallenge = async (req, user, { isResend = false, returnLoginT
     ? Number(user.loginOtpResendCount || 0) + 1
     : 0;
   await persistLoginOtpState(user);
-  await cacheLoginOtpState(user, { otpHash, otpExpiresAt });
 
   try {
     await emailService.sendLoginOtpEmail({
@@ -4796,4 +4773,8 @@ module.exports = {
   googleAuthCallback,
   exchangeGoogleAuth: wrapWriteHandler(exchangeGoogleAuth),
   completeGoogleSignup,
+  __private: {
+    acquireLoginOtpCooldownLock,
+    getAuthRedisClient,
+  },
 };

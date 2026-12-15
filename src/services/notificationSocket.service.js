@@ -4,9 +4,16 @@ const User = require('../models/User.model');
 const jwtService = require('./jwt.service');
 const { isActiveStatus } = require('../utils/status.utils');
 const { getCookieValue } = require('../utils/requestCookies');
+const { getRedisClient, isRedisReady } = require('../config/redis');
+const log = require('../utils/log');
 
 let ioInstance = null;
 let revalidationTimer = null;
+let subscriberClient = null;
+let readyListenerClient = null;
+let subscriberInitPromise = null;
+const instanceId = crypto.randomUUID();
+const SOCKET_BUS_CHANNEL = 'docketra:notification-socket:events';
 const socketMetaById = new Map();
 const REVALIDATION_WINDOW_MS = 60 * 1000;
 const REVALIDATION_TICK_MS = 7_500;
@@ -91,10 +98,33 @@ function initNotificationSocket(httpServer, { allowedOrigins = [] } = {}) {
     });
   });
 
+  ensureSocketBusSubscription().catch(() => {});
   return ioInstance;
 }
 
-function disconnectUserSockets({ firmId, userMongoId = null, userXid = null } = {}) {
+function toNotificationPayload(notification) {
+  return {
+    _id: notification._id,
+    id: notification._id,
+    type: notification.type,
+    title: notification.title,
+    message: notification.message,
+    docketId: notification.docketId,
+    docket_id: notification.docketId,
+    isRead: Boolean(notification.isRead),
+    read: Boolean(notification.isRead),
+    groupCount: Number(notification.groupCount || 1),
+    createdAt: notification.createdAt,
+    created_at: notification.createdAt,
+  };
+}
+
+function emitLocalUserNotification({ firmId, userId, payload }) {
+  if (!ioInstance || !firmId || !userId || !payload) return;
+  ioInstance.to(toRoomKey(firmId, userId)).emit('notification:new', payload);
+}
+
+function disconnectLocalUserSockets({ firmId, userMongoId = null, userXid = null } = {}) {
   if (!ioInstance || !firmId) return;
   for (const socket of ioInstance.sockets.sockets.values()) {
     const identity = socket?.data?.notificationIdentity || {};
@@ -105,6 +135,91 @@ function disconnectUserSockets({ firmId, userMongoId = null, userXid = null } = 
       socket.disconnect(true);
     }
   }
+}
+
+function handleSocketBusMessage(rawMessage) {
+  if (!rawMessage) return;
+  try {
+    const event = JSON.parse(rawMessage);
+    if (!event || event.origin === instanceId) return;
+    if (event.type === 'notification:new') {
+      emitLocalUserNotification(event.data || {});
+    } else if (event.type === 'disconnect:user') {
+      disconnectLocalUserSockets(event.data || {});
+    }
+  } catch (err) {
+    log.warn('[NotificationSocket] Failed to process Redis bus message', { error: err.message });
+  }
+}
+
+async function ensureSocketBusSubscription({ redisClient = null } = {}) {
+  const client = redisClient || getRedisClient();
+  if (!client || typeof client.duplicate !== 'function') return null;
+
+  if (client.status !== 'ready' && !isRedisReady()) {
+    if (readyListenerClient !== client && typeof client.once === 'function') {
+      readyListenerClient = client;
+      client.once('ready', () => {
+        ensureSocketBusSubscription({ redisClient: client }).catch(() => {});
+      });
+    }
+    return null;
+  }
+
+  if (subscriberClient) return subscriberClient;
+  if (subscriberInitPromise) return subscriberInitPromise;
+
+  subscriberInitPromise = (async () => {
+    const sub = client.duplicate({ lazyConnect: true });
+    sub.on('error', (err) => {
+      log.warn('[NotificationSocket] Redis subscriber error', { error: err.message });
+    });
+    sub.on('message', (channel, message) => {
+      if (channel === SOCKET_BUS_CHANNEL) {
+        handleSocketBusMessage(message);
+      }
+    });
+    if (sub.status !== 'ready' && typeof sub.connect === 'function') {
+      await sub.connect();
+    }
+    await sub.subscribe(SOCKET_BUS_CHANNEL);
+    subscriberClient = sub;
+    return sub;
+  })()
+    .catch((err) => {
+      log.warn('[NotificationSocket] Redis pub/sub subscription skipped', { error: err.message });
+      return null;
+    })
+    .finally(() => {
+      subscriberInitPromise = null;
+    });
+
+  return subscriberInitPromise;
+}
+
+function publishSocketEvent(type, data) {
+  if (!isRedisReady()) return;
+  const client = getRedisClient();
+  if (!client || typeof client.publish !== 'function') return;
+  Promise.resolve(
+    client.publish(SOCKET_BUS_CHANNEL, JSON.stringify({ origin: instanceId, type, data }))
+  ).catch((err) => {
+    log.warn('[NotificationSocket] Failed to publish cross-instance socket event', {
+      type,
+      error: err.message,
+    });
+  });
+}
+
+function disconnectUserSockets({ firmId, userMongoId = null, userXid = null } = {}) {
+  if (!firmId) return;
+  const payload = {
+    firmId: String(firmId),
+    userMongoId: userMongoId ? String(userMongoId) : null,
+    userXid: userXid ? String(userXid).toUpperCase() : null,
+  };
+  disconnectLocalUserSockets(payload);
+  publishSocketEvent('disconnect:user', payload);
 }
 
 async function revalidateConnectedSockets() {
@@ -146,11 +261,24 @@ function stopSocketRevalidationSchedulerIfIdle() {
   revalidationTimer = null;
 }
 
+function closeSocketBusSubscriber() {
+  if (subscriberClient) {
+    try {
+      subscriberClient.removeAllListeners?.();
+      subscriberClient.disconnect?.();
+    } catch (_) {}
+    subscriberClient = null;
+  }
+  readyListenerClient = null;
+  subscriberInitPromise = null;
+}
+
 function resetSocketSchedulerForTests() {
   if (revalidationTimer) {
     clearInterval(revalidationTimer);
     revalidationTimer = null;
   }
+  closeSocketBusSubscriber();
   socketMetaById.clear();
 }
 
@@ -159,28 +287,22 @@ function setIoInstanceForTests(instance) {
 }
 
 function emitUserNotification({ firmId, userId, notification }) {
-  if (!ioInstance) return;
   if (!firmId || !userId || !notification) return;
-  ioInstance.to(toRoomKey(firmId, userId)).emit('notification:new', {
-    _id: notification._id,
-    id: notification._id,
-    type: notification.type,
-    title: notification.title,
-    message: notification.message,
-    docketId: notification.docketId,
-    docket_id: notification.docketId,
-    isRead: Boolean(notification.isRead),
-    read: Boolean(notification.isRead),
-    groupCount: Number(notification.groupCount || 1),
-    createdAt: notification.createdAt,
-    created_at: notification.createdAt,
-  });
+  const payload = toNotificationPayload(notification);
+  const eventData = {
+    firmId: String(firmId),
+    userId: String(userId).toUpperCase(),
+    payload,
+  };
+  emitLocalUserNotification(eventData);
+  publishSocketEvent('notification:new', eventData);
 }
 
 module.exports = {
   initNotificationSocket,
   emitUserNotification,
   disconnectUserSockets,
+  closeSocketBusSubscriber,
   __private: {
     getHandshakeToken,
     revalidateConnectedSockets,
@@ -189,5 +311,8 @@ module.exports = {
     socketMetaById,
     resetSocketSchedulerForTests,
     setIoInstanceForTests,
+    ensureSocketBusSubscription,
+    handleSocketBusMessage,
+    SOCKET_BUS_CHANNEL,
   },
 };

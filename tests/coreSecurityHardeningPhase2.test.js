@@ -94,14 +94,87 @@ function testActiveStatusNormalization() {
   assert.strictEqual(isActiveStatus(undefined), false);
 }
 
-function run() {
+async function testLoginOtpDistributedCooldownFallback() {
+  const authCtrlPath = require.resolve('../src/controllers/auth.controller');
+  const bcryptPath = require.resolve('bcrypt');
+  const userModelPath = require.resolve('../src/models/User.model');
+  const redisConfigPath = require.resolve('../src/config/redis');
+  const mongoose = require('mongoose');
+
+  const source = fs.readFileSync(authCtrlPath, 'utf8');
+  assert.strictEqual(source.includes('loginOtpCacheFallback'), false, 'per-process OTP Map fallback must be removed');
+
+  const origAuthCtrl = require.cache[authCtrlPath];
+  const origBcrypt = require.cache[bcryptPath];
+  const origUserModel = require.cache[userModelPath];
+  const origRedis = require.cache[redisConfigPath];
+  const origReadyStateDescriptor = Object.getOwnPropertyDescriptor(mongoose.connection, 'readyState');
+
+  let lastSentAt = null;
+  const mockUserModel = {
+    findOneAndUpdate: async (filter, update) => {
+      const cutoff = filter.$or?.[1]?.loginOtpLastSentAt?.$lte;
+      if (lastSentAt === null || (cutoff && lastSentAt <= cutoff)) {
+        lastSentAt = update.$set.loginOtpLastSentAt;
+        return { _id: 'u-otp-1', loginOtpLastSentAt: lastSentAt };
+      }
+      return null;
+    },
+    findById: () => ({
+      select: () => ({
+        lean: async () => ({ loginOtpLastSentAt: lastSentAt }),
+      }),
+    }),
+  };
+
+  try {
+    require.cache[bcryptPath] = { id: bcryptPath, filename: bcryptPath, loaded: true, exports: { hash: async () => 'h', compare: async () => true } };
+    require.cache[userModelPath] = { id: userModelPath, filename: userModelPath, loaded: true, exports: mockUserModel };
+    require.cache[redisConfigPath] = {
+      id: redisConfigPath,
+      filename: redisConfigPath,
+      loaded: true,
+      exports: { getRedisClient: () => null, isRedisReady: () => false },
+    };
+    Object.defineProperty(mongoose.connection, 'readyState', { configurable: true, get: () => 1 });
+    delete require.cache[authCtrlPath];
+
+    const authCtrl = require('../src/controllers/auth.controller');
+    assert.strictEqual(authCtrl.__private.getAuthRedisClient(), null);
+
+    const first = await authCtrl.__private.acquireLoginOtpCooldownLock({ _id: 'u-otp-1', firmId: 'firm-1' });
+    assert.strictEqual(first.acquired, true);
+
+    const second = await authCtrl.__private.acquireLoginOtpCooldownLock({ _id: 'u-otp-1', firmId: 'firm-1' });
+    assert.strictEqual(second.acquired, false);
+    assert.ok(second.retryAfter >= 1);
+  } finally {
+    if (origReadyStateDescriptor) {
+      Object.defineProperty(mongoose.connection, 'readyState', origReadyStateDescriptor);
+    }
+    if (origAuthCtrl) require.cache[authCtrlPath] = origAuthCtrl;
+    else delete require.cache[authCtrlPath];
+    if (origBcrypt) require.cache[bcryptPath] = origBcrypt;
+    else delete require.cache[bcryptPath];
+    if (origUserModel) require.cache[userModelPath] = origUserModel;
+    else delete require.cache[userModelPath];
+    if (origRedis) require.cache[redisConfigPath] = origRedis;
+    else delete require.cache[redisConfigPath];
+  }
+}
+
+async function run() {
   testSensitiveLogMasking();
   testErrorHandlerHidesServerDetails();
   testServerHardeningWiring();
   testRateLimiterExports();
   testCookieParsingUtility();
   testActiveStatusNormalization();
+  await testLoginOtpDistributedCooldownFallback();
   console.log('coreSecurityHardeningPhase2 tests passed');
 }
 
-run();
+run().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
