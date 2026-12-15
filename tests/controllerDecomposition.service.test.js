@@ -12,6 +12,8 @@ const {
   isAdminCurrentlyLocked,
   resolveSessionQuery,
 } = require('../src/services/superadminLifecycle.service');
+const { createAuthGoogleHandlers } = require('../src/services/authGoogle.service');
+const createAuthPasswordService = require('../src/services/authPassword.service');
 
 async function runTests() {
   console.log('Running controller decomposition service tests...');
@@ -81,6 +83,41 @@ async function runTests() {
     const result = await resolveSessionQuery(query, sessionMarker);
     assert.deepStrictEqual(result, { ok: true, session: sessionMarker });
     console.log('✅ resolveSessionQuery preserves session-aware query behavior');
+  }
+
+  {
+    const googleHandlers = createAuthGoogleHandlers({
+      models: {},
+      services: {},
+      utils: {},
+    });
+    assert.strictEqual(typeof googleHandlers.startGoogleAuth, 'function');
+    assert.strictEqual(typeof googleHandlers.googleAuthCallback, 'function');
+    assert.strictEqual(typeof googleHandlers.completeGoogleSignup, 'function');
+    assert.strictEqual(typeof googleHandlers.exchangeGoogleAuth, 'function');
+
+    const pwService = createAuthPasswordService({
+      validatePasswordStrength: () => true,
+      PASSWORD_POLICY_MESSAGE: 'invalid',
+      SECURITY_AUDIT_ACTIONS: { PASSWORD_CHANGE: 'PASSWORD_CHANGE' },
+      logSecurityAuditEvent: async () => {},
+    });
+    assert.strictEqual(typeof pwService.changePassword, 'function');
+    assert.strictEqual(typeof pwService.resetPassword, 'function');
+
+    let statusCode = 200;
+    let body = null;
+    const res = {
+      status(code) { statusCode = code; return this; },
+      json(payload) { body = payload; return this; },
+    };
+    await pwService.changePassword(
+      { body: { currentPassword: 'old', newPassword: 'new' }, user: { mustSetPassword: true } },
+      res,
+    );
+    assert.strictEqual(statusCode, 403);
+    assert.strictEqual(body.code, 'PASSWORD_SETUP_REQUIRED');
+    console.log('✅ authGoogle and authPassword decomposition contracts verified');
   }
 
   console.log('All controller decomposition service tests passed.');

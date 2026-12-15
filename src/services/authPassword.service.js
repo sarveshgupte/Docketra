@@ -21,6 +21,15 @@ const createAuthPasswordService = (deps) => {
     validatePasswordStrength,
     PASSWORD_POLICY_MESSAGE,
     bcrypt,
+    RefreshToken,
+    PASSWORD_HISTORY_LIMIT = 5,
+    PASSWORD_EXPIRY_DAYS = 60,
+    PASSWORD_SETUP_TOKEN_EXPIRY_HOURS = 24,
+    isSuperAdminRequest,
+    getRequestFirmId,
+    resetUserToInvitedState,
+    logSecurityAuditEvent,
+    SECURITY_AUDIT_ACTIONS,
   } = deps;
   const normalizeIdentifierValue = (value) => {
     if (value == null) return null;
@@ -452,7 +461,242 @@ const createAuthPasswordService = (deps) => {
     return res.json({ success: true, message: 'Password reset successful', firmSlug: firm?.firmSlug || null });
   };
 
+  const changePassword = async (req, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body;
+
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+          success: false,
+          message: 'currentPassword and newPassword are required',
+        });
+      }
+      if (!validatePasswordStrength(newPassword)) {
+        return res.status(400).json({
+          success: false,
+          message: PASSWORD_POLICY_MESSAGE,
+        });
+      }
+
+      const user = req.user;
+      if (user.mustSetPassword) {
+        return res.status(403).json({
+          success: false,
+          code: 'PASSWORD_SETUP_REQUIRED',
+          mustSetPassword: true,
+          redirectPath: '/auth/setup-account',
+        });
+      }
+
+      const isValidPassword = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!isValidPassword) {
+        return res.status(401).json({
+          success: false,
+          message: 'Current password is incorrect',
+        });
+      }
+
+      const passwordHistory = user.passwordHistory || [];
+      const passwordHistorySlice = passwordHistory.slice(-PASSWORD_HISTORY_LIMIT);
+      const passwordHistoryResults = await Promise.all(
+        passwordHistorySlice.map((oldPassword) => bcrypt.compare(newPassword, oldPassword.hash))
+      );
+
+      if (passwordHistoryResults.includes(true)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot reuse any of your last 5 passwords',
+        });
+      }
+
+      const isSameAsCurrent = await bcrypt.compare(newPassword, user.passwordHash);
+      if (isSameAsCurrent) {
+        return res.status(400).json({
+          success: false,
+          message: 'New password must be different from current password',
+        });
+      }
+
+      const newPasswordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
+      user.passwordHistory.push({
+        hash: user.passwordHash,
+        changedAt: new Date(),
+      });
+      if (user.passwordHistory.length > PASSWORD_HISTORY_LIMIT) {
+        user.passwordHistory = user.passwordHistory.slice(-PASSWORD_HISTORY_LIMIT);
+      }
+
+      user.passwordHash = newPasswordHash;
+      user.passwordLastChangedAt = new Date();
+      user.passwordExpiresAt = new Date(Date.now() + PASSWORD_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
+      user.mustChangePassword = false;
+      user.mustSetPassword = false;
+      user.passwordSetAt = new Date();
+
+      await user.save();
+
+      await RefreshToken.updateMany(
+        { userId: user._id, isRevoked: false },
+        { isRevoked: true }
+      );
+
+      await logAuthAudit({
+        xID: user.xID,
+        firmId: user.firmId,
+        userId: user._id,
+        actionType: 'PasswordChanged',
+        description: 'User changed their password',
+        performedBy: user.xID,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
+      await logSecurityAuditEvent({
+        req,
+        action: SECURITY_AUDIT_ACTIONS.PASSWORD_CHANGE,
+        resource: 'auth/change-password',
+        userId: user._id,
+        firmId: user.firmId,
+        xID: user.xID,
+        performedBy: user.xID,
+        description: 'User changed their password',
+      }).catch(() => null);
+
+      return res.json({
+        success: true,
+        message: 'Password changed successfully',
+      });
+    } catch (error) {
+      log.error('[AUTH] Change password error:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Error changing password',
+      });
+    }
+  };
+
+  const resetPassword = async (req, res) => {
+    try {
+      const { xID } = req.body;
+      if (!xID) {
+        return res.status(400).json({
+          success: false,
+          message: 'xID is required',
+        });
+      }
+
+      const admin = req.user;
+      const lookupQuery = { xID: xID.toUpperCase() };
+      if (!isSuperAdminRequest(req)) {
+        lookupQuery.firmId = getRequestFirmId(req);
+      }
+      const user = await User.findOne(lookupQuery);
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          message: 'User not found',
+        });
+      }
+
+      const token = emailService.generateSecureToken();
+      const tokenHash = emailService.hashToken(token);
+      const tokenExpiry = new Date(Date.now() + PASSWORD_SETUP_TOKEN_EXPIRY_HOURS * 60 * 60 * 1000);
+
+      user.passwordHash = null;
+      user.passwordSet = false;
+      resetUserToInvitedState(user, {
+        tokenHash,
+        tokenExpiry,
+        inviteSentAt: new Date(),
+      });
+      user.passwordExpiresAt = null;
+      user.failedLoginAttempts = 0;
+      user.lockUntil = null;
+      user.passwordSetAt = null;
+
+      await user.save();
+
+      let firmSlug = null;
+      let firmName = null;
+      if (user.firmId) {
+        const firm = await Firm.findById(user.firmId);
+        if (firm) {
+          firmSlug = firm.firmSlug;
+          firmName = firm.name;
+        }
+      }
+
+      try {
+        const emailResult = await emailService.sendPasswordSetupEmail({
+          email: user.email,
+          name: user.name,
+          token,
+          xID: user.xID,
+          firmSlug,
+          role: user.role,
+          firmName: firmName || undefined,
+          invitedBy: admin.name || admin.xID,
+          req,
+        });
+
+        if (!emailResult.success) {
+          throw new Error(emailResult.error || 'Email provider did not confirm delivery');
+        }
+
+        await logAuthAudit({
+          xID: user.xID,
+          firmId: user.firmId,
+          userId: user._id,
+          actionType: 'PasswordSetupEmailSent',
+          description: `Password reset email sent to ${emailService.maskEmail(user.email)}`,
+          performedBy: admin.xID,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+        });
+      } catch (emailError) {
+        log.warn('[AUTH] Failed to send password setup email:', emailError.message);
+        await logAuthAudit({
+          xID: user.xID,
+          firmId: user.firmId,
+          userId: user._id,
+          actionType: 'PasswordSetupEmailFailed',
+          description: `Password reset email failed to send to ${emailService.maskEmail(user.email)}: ${emailError.message}`,
+          performedBy: admin.xID,
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+        });
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to send password reset link. Please check email service configuration.',
+        });
+      }
+
+      await logAuthAudit({
+        xID: user.xID,
+        firmId: user.firmId,
+        userId: user._id,
+        actionType: 'PasswordResetByAdmin',
+        description: 'Password reset by admin - setup email sent',
+        performedBy: admin.xID,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+        metadata: { resetBy: admin.xID },
+      });
+
+      return res.json({
+        success: true,
+        message: 'Password reset successfully. User will receive an email with setup instructions.',
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        message: 'Error resetting password',
+      });
+    }
+  };
+
   return {
+    changePassword,
+    resetPassword,
     forgotPassword,
     forgotPasswordInit,
     forgotPasswordVerify,

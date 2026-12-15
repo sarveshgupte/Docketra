@@ -98,11 +98,13 @@ const authApiSource = fs.readFileSync(path.join(__dirname, '../ui/src/api/auth.a
 assert.ok(authApiSource.includes('completeGoogleSignup:'), 'auth.api.js must export completeGoogleSignup');
 assert.ok(authApiSource.includes('/auth/google/complete-signup'), 'auth.api.js must call /auth/google/complete-signup');
 
-// 6. Verify backend auth.controller.js uses canonical tenant resolution
+// 6. Verify backend authGoogle.service.js + auth.controller.js use canonical tenant resolution
+const authGoogleServiceSource = fs.readFileSync(path.join(__dirname, '../src/services/authGoogle.service.js'), 'utf8');
 const authControllerSource = fs.readFileSync(path.join(__dirname, '../src/controllers/auth.controller.js'), 'utf8');
-assert.ok(authControllerSource.includes('resolveTenantBySlug(resolvedFirmSlug)'), 'auth.controller.js must resolve tenant by slug for Google login');
-assert.ok(authControllerSource.includes('resolveCanonicalTenantForUser(existingUser)'), 'auth.controller.js must resolve tenant for existing users during Google OAuth');
-assert.ok(authControllerSource.includes('tenantScopedUserQuery'), 'auth.controller.js must query user using tenant candidate IDs');
+assert.ok(authGoogleServiceSource.includes('resolveTenantBySlug(resolvedFirmSlug)'), 'authGoogle.service.js must resolve tenant by slug for Google login');
+assert.ok(authGoogleServiceSource.includes('resolveCanonicalTenantForUser(existingUser)'), 'authGoogle.service.js must resolve tenant for existing users during Google OAuth');
+assert.ok(authGoogleServiceSource.includes('tenantScopedUserQuery'), 'authGoogle.service.js must query user using tenant candidate IDs');
+assert.ok(authControllerSource.includes('createAuthGoogleHandlers('), 'auth.controller.js must wire authGoogleHandlers');
 
 // 7. Verify email.service.js customizes welcome email for Google OAuth users
 const emailServiceSource = fs.readFileSync(path.join(__dirname, '../src/services/email.service.js'), 'utf8');

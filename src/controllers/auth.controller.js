@@ -44,16 +44,7 @@ const {
 const wrapWriteHandler = require('../middleware/wrapWriteHandler');
 const { ensureGoogleAuthEnabled } = require('../services/featureGate.service');
 const { logSuperadminAction } = require('../services/superadminLifecycle.service');
-const {
-  getGoogleOAuthClient,
-  signGoogleState,
-  parseGoogleState,
-  peekGoogleStateRouting,
-  resolveAllowedFrontendOrigin,
-  resolveAllowedBackendOrigin,
-  getTargetBackendForOrigin,
-  getBackendOriginFromReq,
-} = require('../services/authGoogle.service');
+const authGoogleService = require('../services/authGoogle.service');
 const config = require('../config/config');
 const { loadEnv } = require('../config/env');
 const { recordFailedLoginAttempt, clearFailedLoginAttempts } = require('../middleware/accountLockout.middleware');
@@ -1346,273 +1337,13 @@ const logout = async (req, res) => applyServiceResponse(res, await authSessionSe
  * Change password
  * POST /api/auth/change-password
  */
-const changePassword = async (req, res) => {
-  try {
-    const { currentPassword, newPassword } = req.body;
-    
-    if (!currentPassword || !newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'currentPassword and newPassword are required',
-      });
-    }
-    if (!validatePasswordStrength(newPassword)) {
-      return res.status(400).json({
-        success: false,
-        message: PASSWORD_POLICY_MESSAGE,
-      });
-    }
-    
-    // Get user from authenticated request
-    const user = req.user;
-
-    // Onboarding guard: changePassword is for onboarded users only
-    // DO NOT gate on passwordSet; mustSetPassword is authoritative.
-    if (user.mustSetPassword) {
-      return res.status(403).json({
-        success: false,
-        code: 'PASSWORD_SETUP_REQUIRED',
-        mustSetPassword: true,
-        redirectPath: '/auth/setup-account',
-      });
-    }
-    
-    // Verify current password
-    const isValidPassword = await bcrypt.compare(currentPassword, user.passwordHash);
-    
-    if (!isValidPassword) {
-      return res.status(401).json({
-        success: false,
-        message: 'Current password is incorrect',
-      });
-    }
-    
-    // Check if new password matches any of the last 5 passwords
-    const passwordHistory = user.passwordHistory || [];
-    const passwordHistorySlice = passwordHistory.slice(-PASSWORD_HISTORY_LIMIT);
-    const passwordHistoryResults = await Promise.all(
-      passwordHistorySlice.map((oldPassword) => bcrypt.compare(newPassword, oldPassword.hash))
-    );
-
-    if (passwordHistoryResults.includes(true)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot reuse any of your last 5 passwords',
-      });
-    }
-    
-    // Check if new password is same as current
-    const isSameAsCurrent = await bcrypt.compare(newPassword, user.passwordHash);
-    if (isSameAsCurrent) {
-      return res.status(400).json({
-        success: false,
-        message: 'New password must be different from current password',
-      });
-    }
-    
-    // Hash new password
-    const newPasswordHash = await bcrypt.hash(newPassword, SALT_ROUNDS);
-    
-    // Add current password to history
-    user.passwordHistory.push({
-      hash: user.passwordHash,
-      changedAt: new Date(),
-    });
-    
-    // Keep only last 5 passwords in history
-    if (user.passwordHistory.length > PASSWORD_HISTORY_LIMIT) {
-      user.passwordHistory = user.passwordHistory.slice(-PASSWORD_HISTORY_LIMIT);
-    }
-    
-    // Update password
-    user.passwordHash = newPasswordHash;
-    user.passwordLastChangedAt = new Date();
-    user.passwordExpiresAt = new Date(Date.now() + PASSWORD_EXPIRY_DAYS * 24 * 60 * 60 * 1000); // Update expiry on password change
-    user.mustChangePassword = false;
-    user.mustSetPassword = false; // Keep onboarding flag aligned after a successful rotation
-    user.passwordSetAt = new Date();
-    
-    await user.save();
-    
-    // Revoke all refresh tokens for security (force re-login)
-    await RefreshToken.updateMany(
-      { userId: user._id, isRevoked: false },
-      { isRevoked: true }
-    );
-    
-    // Log password change
-    await logAuthAudit({
-      xID: user.xID,
-      firmId: user.firmId,
-      userId: user._id,
-      actionType: 'PasswordChanged',
-      description: `User changed their password`,
-      performedBy: user.xID,
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent'),
-    });
-    await logSecurityAuditEvent({
-      req,
-      action: SECURITY_AUDIT_ACTIONS.PASSWORD_CHANGE,
-      resource: 'auth/change-password',
-      userId: user._id,
-      firmId: user.firmId,
-      xID: user.xID,
-      performedBy: user.xID,
-      description: 'User changed their password',
-    }).catch(() => null);
-    
-    res.json({
-      success: true,
-      message: 'Password changed successfully',
-    });
-  } catch (error) {
-    log.error('[AUTH] Change password error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error changing password',
-    });
-  }
-};
+const changePassword = async (req, res) => authPasswordService.changePassword(req, res);
 
 /**
  * Reset password (Admin only) - Sends password setup email
  * POST /api/auth/reset-password
  */
-const resetPassword = async (req, res) => {
-  try {
-    const { xID } = req.body;
-    
-    if (!xID) {
-      return res.status(400).json({
-        success: false,
-        message: 'xID is required',
-      });
-    }
-    
-    // Get admin from authenticated request
-    const admin = req.user;
-    
-    // Find user to reset
-    const lookupQuery = { xID: xID.toUpperCase() };
-    if (!isSuperAdminRequest(req)) {
-      lookupQuery.firmId = getRequestFirmId(req);
-    }
-    const user = await User.findOne(lookupQuery);
-    
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-    
-    // Generate new secure password setup token
-    const token = emailService.generateSecureToken();
-    const tokenHash = emailService.hashToken(token);
-    const tokenExpiry = new Date(Date.now() + PASSWORD_SETUP_TOKEN_EXPIRY_HOURS * 60 * 60 * 1000);
-    
-    // Reset password state (put user back into invite-like state)
-    user.passwordHash = null;
-    user.passwordSet = false;
-    resetUserToInvitedState(user, {
-      tokenHash,
-      tokenExpiry,
-      inviteSentAt: new Date(),
-    });
-    user.passwordExpiresAt = null; // Clear expiry until password is set
-    user.failedLoginAttempts = 0;
-    user.lockUntil = null;
-    user.passwordSetAt = null;
-    
-    await user.save();
-    
-    // Fetch firmSlug for email
-    let firmSlug = null;
-    let firmName = null;
-    if (user.firmId) {
-      const firm = await Firm.findById(user.firmId);
-      if (firm) {
-        firmSlug = firm.firmSlug;
-        firmName = firm.name;
-      }
-    }
-    
-    // Send password setup email with xID
-    try {
-      const emailResult = await emailService.sendPasswordSetupEmail({
-        email: user.email,
-        name: user.name,
-        token: token,
-        xID: user.xID,
-        firmSlug: firmSlug, // Pass firmSlug for firm-specific URL in email
-        role: user.role,
-        firmName: firmName || undefined,
-        invitedBy: admin.name || admin.xID,
-        req,
-      });
-
-      if (!emailResult.success) {
-        throw new Error(emailResult.error || 'Email provider did not confirm delivery');
-      }
-      
-      // Log password setup email sent
-      await logAuthAudit({
-        xID: user.xID,
-        firmId: user.firmId,
-        userId: user._id,
-        actionType: 'PasswordSetupEmailSent',
-        description: emailResult.success 
-          ? `Password reset email sent to ${emailService.maskEmail(user.email)}` 
-          : `Password reset email failed to send to ${emailService.maskEmail(user.email)}: ${emailResult.error}`,
-        performedBy: admin.xID,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-      });
-    } catch (emailError) {
-      log.warn('[AUTH] Failed to send password setup email:', emailError.message);
-      await logAuthAudit({
-        xID: user.xID,
-        firmId: user.firmId,
-        userId: user._id,
-        actionType: 'PasswordSetupEmailFailed',
-        description: `Password reset email failed to send to ${emailService.maskEmail(user.email)}: ${emailError.message}`,
-        performedBy: admin.xID,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-      });
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to send password reset link. Please check email service configuration.',
-      });
-    }
-    
-    // Log password reset
-    await logAuthAudit({
-      xID: user.xID,
-      firmId: user.firmId,
-      userId: user._id,
-      actionType: 'PasswordResetByAdmin',
-      description: `Password reset by admin - setup email sent`,
-      performedBy: admin.xID,
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent'),
-      metadata: {
-        resetBy: admin.xID,
-      },
-    });
-    
-    res.json({
-      success: true,
-      message: 'Password reset successfully. User will receive an email with setup instructions.',
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Error resetting password',
-    });
-  }
-};
+const resetPassword = async (req, res) => authPasswordService.resetPassword(req, res);
 
 /**
  * Get user profile
@@ -2702,29 +2433,20 @@ const activateUser = async (req, res) => {
   }
 };
 
-/**
- * Deactivate user (Admin only)
- * PUT /api/admin/users/:xID/deactivate
- */
-const deactivateUser = async (req, res) => {
+const applyFirmUserStatusUpdate = async (req, res, { resolvedStatus, successMessage, errorMessage }) => {
   try {
     assertCanManageTargetUserStatus(req.user);
     const { xID } = req.params;
-    
-    // Get admin from authenticated request
     const admin = req.user;
-    
-    // Prevent admin from deactivating themselves
-    if (admin.xID === xID.toUpperCase()) {
+
+    if (resolvedStatus === 'disabled' && admin.xID === xID.toUpperCase()) {
       return res.status(400).json({
         success: false,
         message: 'You cannot deactivate your own account',
       });
     }
-    
-    // Find user in the same firm only (prevents cross-firm account control)
+
     const user = await User.findOne({ xID: xID.toUpperCase(), firmId: admin.firmId });
-    
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -2733,61 +2455,62 @@ const deactivateUser = async (req, res) => {
     }
 
     assertCanManageTargetUserStatus(admin, user);
-    
-    // PROTECTION: Prevent deactivation of primary admin and system users
-    try {
-      assertCanDeactivateUser(user);
-    } catch (guardError) {
-      if (guardError instanceof PrimaryAdminActionError) {
-        await logAuthAudit({
-          xID: user.xID,
-          firmId: user.firmId,
-          userId: user._id,
-          actionType: 'DeactivationAttemptBlocked',
-          description: 'Attempted to deactivate primary admin - blocked',
-          performedBy: admin.xID,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-        });
-        return res.status(403).json({
-          success: false,
-          message: guardError.message,
-        });
+
+    if (resolvedStatus === 'disabled') {
+      try {
+        assertCanDeactivateUser(user);
+      } catch (guardError) {
+        if (guardError instanceof PrimaryAdminActionError) {
+          await logAuthAudit({
+            xID: user.xID,
+            firmId: user.firmId,
+            userId: user._id,
+            actionType: 'DeactivationAttemptBlocked',
+            description: 'Attempted to deactivate primary admin - blocked',
+            performedBy: admin.xID,
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+          });
+          return res.status(403).json({
+            success: false,
+            message: guardError.message,
+          });
+        }
+        throw guardError;
       }
-      throw guardError;
     }
-    
-    // Soft-disable user (never hard delete)
-    user.status = 'disabled';
+
+    user.status = resolvedStatus;
     await user.save();
     await logAuditEvent({
       firmId: admin?.firmId,
       actorId: admin?._id,
       targetId: user._id,
-      action: 'USER_DEACTIVATED',
+      action: resolvedStatus === 'active' ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
       metadata: {
         status: user.status,
         isActive: user.isActive,
       },
     });
-    
-    await handleUserDeactivation({ firmId: admin.firmId, userXID: user.xID });
 
-    // Log deactivation
+    if (resolvedStatus === 'disabled') {
+      await handleUserDeactivation({ firmId: admin.firmId, userXID: user.xID });
+    }
+
     await logAuthAudit({
       xID: user.xID,
       firmId: user.firmId,
       userId: user._id,
-      actionType: 'AccountDeactivated',
-      description: `User account deactivated by admin`,
+      actionType: resolvedStatus === 'active' ? 'AccountActivated' : 'AccountDeactivated',
+      description: `User account ${resolvedStatus === 'active' ? 'activated' : 'deactivated'} by admin`,
       performedBy: admin.xID,
       ipAddress: req.ip,
       userAgent: req.get('user-agent'),
     });
-    
-    res.json({
+
+    return res.json({
       success: true,
-      message: 'User deactivated successfully',
+      message: successMessage || `User ${resolvedStatus === 'active' ? 'activated' : 'deactivated'} successfully`,
     });
   } catch (error) {
     if (Number.isInteger(error?.statusCode)) {
@@ -2797,12 +2520,22 @@ const deactivateUser = async (req, res) => {
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: 'Error deactivating user',
+      message: errorMessage,
     });
   }
 };
+
+/**
+ * Deactivate user (Admin only)
+ * PUT /api/admin/users/:xID/deactivate
+ */
+const deactivateUser = async (req, res) => applyFirmUserStatusUpdate(req, res, {
+  resolvedStatus: 'disabled',
+  successMessage: 'User deactivated successfully',
+  errorMessage: 'Error deactivating user',
+});
 
 /**
  * Set password using token from email (for first-time password setup)
@@ -3239,254 +2972,33 @@ const resetPasswordWithToken = async (req, res) => {
 };
 
 /**
- * Resend password setup email (Admin only)
- * POST /api/auth/resend-setup-email
- * 
- * @deprecated This function is deprecated as of PR #48
- * Use POST /api/admin/users/:xID/resend-invite instead (admin.controller.js)
- * This endpoint has been removed from auth.routes.js to prevent password enforcement issues
- */
-const resendSetupEmail = async (req, res) => {
-  try {
-    const { xID } = req.body;
-    
-    if (!xID) {
-      return res.status(400).json({
-        success: false,
-        message: 'xID is required',
-      });
-    }
-    
-    // Get admin from authenticated request
-    const admin = req.user;
-    
-    // Find user
-    const lookupQuery = { xID: xID.toUpperCase() };
-    if (!isSuperAdminRequest(req)) {
-      lookupQuery.firmId = getRequestFirmId(req);
-    }
-    const user = await User.findOne(lookupQuery);
-    
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-    
-    if (user.passwordSet) {
-      return res.status(400).json({
-        success: false,
-        message: 'User has already set their password',
-      });
-    }
-    
-    // Generate new secure invite token (48-hour expiry)
-    const token = emailService.generateSecureToken();
-    const tokenHash = emailService.hashToken(token);
-    const tokenExpiry = new Date(Date.now() + INVITE_TOKEN_EXPIRY_HOURS * 60 * 60 * 1000);
-    
-    // Update token
-    user.inviteTokenHash = tokenHash;
-    user.inviteTokenExpiry = tokenExpiry;
-    await user.save();
-    
-    // Fetch firmSlug for email
-    let firmSlug = null;
-    if (user.firmId) {
-      const firm = await Firm.findById(user.firmId);
-      if (firm) {
-        firmSlug = firm.firmSlug;
-      }
-    }
-    
-    // Send invite reminder email with xID
-    try {
-      const emailResult = await emailService.sendPasswordSetupReminderEmail({
-        email: user.email,
-        name: user.name,
-        token: token,
-        xID: user.xID,
-        firmSlug: firmSlug, // Pass firmSlug for firm-specific URL in email
-        req,
-      });
-      
-      if (!emailResult.success) {
-        log.warn('[AUTH] Failed to send invite reminder email:', emailResult.error);
-        await logAuthAudit({
-          xID: user.xID,
-          firmId: user.firmId,
-          userId: user._id,
-          actionType: 'InviteEmailResendFailed',
-          description: `Invite reminder email failed to send: ${emailResult.error}`,
-          performedBy: admin.xID,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-        });
-        return res.status(500).json({
-          success: false,
-          code: 'FIRM_RESOLUTION_FAILED',
-          message: 'Failed to send email',
-          error: emailResult.error,
-        });
-      }
-      
-      // Log invite email sent
-      await logAuthAudit({
-        xID: user.xID,
-        firmId: user.firmId,
-        userId: user._id,
-        actionType: 'InviteEmailResent',
-        description: `Invite reminder email sent to ${emailService.maskEmail(user.email)}`,
-        performedBy: admin.xID,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-      });
-    } catch (emailError) {
-      log.warn('[AUTH] Failed to send invite email:', emailError.message);
-      return res.status(500).json({
-        success: false,
-        code: 'FIRM_RESOLUTION_FAILED',
-        message: 'Failed to send email',
-        error: emailError.message,
-      });
-    }
-    
-    res.json({
-      success: true,
-      message: 'Invite email sent successfully',
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Error resending setup email',
-    });
-  }
-};
-
-/**
  * Update user status (Admin only)
  * PATCH /api/users/:xID/status
  */
 const updateUserStatus = async (req, res) => {
-  try {
-    assertCanManageTargetUserStatus(req.user);
-    const { xID } = req.params;
-    const { active, status } = req.body;
-    
-    if (active === undefined && !status) {
-      return res.status(400).json({
-        success: false,
-        message: 'Either active (boolean) or status is required',
-      });
-    }
-
-    const resolvedStatus = typeof active === 'boolean'
-      ? (active ? 'active' : 'disabled')
-      : String(status).toLowerCase();
-
-    if (!['active', 'disabled'].includes(resolvedStatus)) {
-      return res.status(400).json({
-        success: false,
-        message: 'status must be either active or disabled',
-      });
-    }
-    
-    // Get admin from authenticated request
-    const admin = req.user;
-    
-    // Prevent admin from deactivating themselves
-    if (resolvedStatus === 'disabled' && admin.xID === xID.toUpperCase()) {
-      return res.status(400).json({
-        success: false,
-        message: 'You cannot deactivate your own account',
-      });
-    }
-    
-    // Find user in same firm only (prevents cross-firm account takeover)
-    const user = await User.findOne({ xID: xID.toUpperCase(), firmId: admin.firmId });
-    
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-
-    assertCanManageTargetUserStatus(admin, user);
-    
-    // PROTECTION: Prevent deactivation of primary admin and system users
-    if (resolvedStatus === 'disabled') {
-      try {
-        assertCanDeactivateUser(user);
-      } catch (guardError) {
-        if (guardError instanceof PrimaryAdminActionError) {
-          await logAuthAudit({
-            xID: user.xID,
-            firmId: user.firmId,
-            userId: user._id,
-            actionType: 'DeactivationAttemptBlocked',
-            description: 'Attempted to deactivate primary admin - blocked',
-            performedBy: admin.xID,
-            ipAddress: req.ip,
-            userAgent: req.get('user-agent'),
-          });
-          return res.status(403).json({
-            success: false,
-            message: guardError.message,
-          });
-        }
-        throw guardError;
-      }
-    }
-    
-    // Update status
-    user.status = resolvedStatus;
-    await user.save();
-    await logAuditEvent({
-      firmId: admin?.firmId,
-      actorId: admin?._id,
-      targetId: user._id,
-      action: resolvedStatus === 'active' ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
-      metadata: {
-        status: user.status,
-        isActive: user.isActive,
-      },
-    });
-    
-    if (resolvedStatus === 'disabled') {
-      await handleUserDeactivation({ firmId: admin.firmId, userXID: user.xID });
-    }
-
-    // Log status change
-    await logAuthAudit({
-      xID: user.xID,
-      firmId: user.firmId,
-      userId: user._id,
-      actionType: resolvedStatus === 'active' ? 'AccountActivated' : 'AccountDeactivated',
-      description: `User account ${resolvedStatus === 'active' ? 'activated' : 'deactivated'} by admin`,
-      performedBy: admin.xID,
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent'),
-    });
-    
-    res.json({
-      success: true,
-      message: `User ${resolvedStatus === 'active' ? 'activated' : 'deactivated'} successfully`,
-    });
-  } catch (error) {
-    if (Number.isInteger(error?.statusCode)) {
-      return res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-    }
-
-    res.status(500).json({
+  const { active, status } = req.body;
+  if (active === undefined && !status) {
+    return res.status(400).json({
       success: false,
-      message: 'Error updating user status',
+      message: 'Either active (boolean) or status is required',
     });
   }
+
+  const resolvedStatus = typeof active === 'boolean'
+    ? (active ? 'active' : 'disabled')
+    : String(status).toLowerCase();
+
+  if (!['active', 'disabled'].includes(resolvedStatus)) {
+    return res.status(400).json({
+      success: false,
+      message: 'status must be either active or disabled',
+    });
+  }
+
+  return applyFirmUserStatusUpdate(req, res, {
+    resolvedStatus,
+    errorMessage: 'Error updating user status',
+  });
 };
 
 /**
@@ -3972,6 +3484,15 @@ const authPasswordService = createAuthPasswordService({
   validatePasswordStrength,
   PASSWORD_POLICY_MESSAGE,
   bcrypt,
+  RefreshToken,
+  PASSWORD_HISTORY_LIMIT,
+  PASSWORD_EXPIRY_DAYS,
+  PASSWORD_SETUP_TOKEN_EXPIRY_HOURS,
+  isSuperAdminRequest,
+  getRequestFirmId,
+  resetUserToInvitedState,
+  logSecurityAuditEvent,
+  SECURITY_AUDIT_ACTIONS,
 });
 
 const authOtpServiceFacade = authOtpService.createAuthOtpService({
@@ -4102,631 +3623,30 @@ const findWorkspaceByXid = async (req, res) => {
   }
 };
 
-const GOOGLE_AUTH_STATE_TTL_MS = 10 * 60 * 1000;
-const GOOGLE_EXCHANGE_TOKEN_TTL_MINUTES = 5;
-
-const DEFAULT_PUBLIC_FRONTEND_ORIGIN = 'https://docketshq.com';
-
-const redirectGoogleResult = (res, params = {}, returnOrigin = null) => {
-  const allowedOrigin = resolveAllowedFrontendOrigin(returnOrigin);
-  const configuredFallback = resolveAllowedFrontendOrigin(process.env.FRONTEND_URL);
-  const defaultOrigin = process.env.NODE_ENV === 'production'
-    ? DEFAULT_PUBLIC_FRONTEND_ORIGIN
-    : 'http://localhost:5173';
-  const base = allowedOrigin || configuredFallback || defaultOrigin;
-  const target = new URL('/oauth/post-auth', base);
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      target.searchParams.set(key, String(value));
-    }
-  });
-
-  return res.redirect(target.toString());
-};
-
-const resolveClientIp = (req) => (
-  req.headers?.['x-forwarded-for']
-    ? String(req.headers['x-forwarded-for']).split(',')[0].trim()
-    : (req.ip || '127.0.0.1')
-);
-
-const buildGoogleLinkedAuthProviders = (user, googleId, linkedAt = new Date()) => ({
-  ...(user?.authProviders || {}),
-  google: {
-    ...((user?.authProviders || {}).google || {}),
-    googleId,
-    linkedAt,
+const authGoogleHandlers = authGoogleService.createAuthGoogleHandlers({
+  env,
+  mongoose,
+  models: { User, Firm, Client, LoginSession },
+  services: { signupService, emailService, authSessionService },
+  utils: {
+    ensureGoogleAuthEnabled,
+    normalizeFirmSlug,
+    resolveTenantBySlug,
+    resolveCanonicalTenantForUser,
+    isActiveStatus,
+    ensureCanonicalXid,
+    generateLoginSessionToken,
+    hashLoginSessionToken,
+    buildSuccessfulLoginPayload,
+    log,
+    getGoogleOAuthClient: authGoogleService.getGoogleOAuthClient,
   },
 });
 
-const issueGoogleExchangeToken = async ({ userId, firmId, xID }) => {
-  const exchangeToken = generateLoginSessionToken();
-  await LoginSession.deleteMany({ userId, consumedAt: null });
-  await LoginSession.create({
-    tokenHash: hashLoginSessionToken(exchangeToken),
-    userId,
-    firmId,
-    xID,
-    expiresAt: new Date(Date.now() + GOOGLE_EXCHANGE_TOKEN_TTL_MINUTES * 60 * 1000),
-    consumedAt: null,
-  });
-  return exchangeToken;
-};
-
-const provisionGoogleWorkspaceAccount = async ({
-  req,
-  name,
-  email,
-  firmName,
-  phone,
-  googleSubject,
-  returnOrigin = null,
-}) => {
-  const session = await mongoose.startSession();
-  let created = null;
-  try {
-    await session.withTransaction(async () => {
-      created = await signupService.createFirmAndAdmin({
-        name: name || 'Primary Admin',
-        email,
-        firmName,
-        phone: phone || null,
-        authProvider: 'google',
-        googleSubject,
-        legalConsent: {
-          agreedToPilotTerms: true,
-          agreedAt: new Date(),
-          ipAddress: resolveClientIp(req),
-          userAgent: req.headers?.['user-agent'] || 'Google OAuth',
-          termsVersion: 'v1.0_pilot_2026',
-          privacyVersion: 'v1.0_pilot_2026',
-          agreementType: 'PILOT_CLICKWRAP',
-        },
-        session,
-        req,
-      });
-    });
-  } finally {
-    await session.endSession();
-  }
-
-  if (!created) {
-    return null;
-  }
-
-  const welcomeEmailResult = await signupService.sendSignupWelcomeEmail({
-    name: name || 'Primary Admin',
-    email,
-    xid: created.adminXID,
-    firmName,
-    firmSlug: created.firmSlug,
-    authProvider: 'google',
-    req,
-    returnOrigin,
-  });
-  if (welcomeEmailResult && welcomeEmailResult.success === false) {
-    log.warn('[AUTH][provisionGoogleWorkspaceAccount] Welcome email dispatch failed', {
-      firmSlug: created.firmSlug,
-      adminXID: created.adminXID,
-      error: welcomeEmailResult.error || 'unknown',
-    });
-  }
-
-  const exchangeToken = await issueGoogleExchangeToken({
-    userId: created.userId,
-    firmId: created.firmId,
-    xID: created.adminXID,
-  });
-
-  return { created, exchangeToken };
-};
-
-const startGoogleAuth = async (req, res) => {
-  try {
-    ensureGoogleAuthEnabled();
-    const intent = String(req.query?.intent || 'login').trim().toLowerCase();
-    const firmSlug = normalizeFirmSlug(req.query?.firmSlug || '');
-    const setupToken = String(req.query?.setupToken || '').trim();
-    const firmName = String(req.query?.firmName || '').trim();
-    const phone = String(req.query?.phone || '').trim();
-    const agreedToPilotTerms = req.query?.agreedToPilotTerms === 'true' || req.query?.agreedToPilotTerms === true;
-
-    if (!['login', 'signup'].includes(intent)) {
-      return res.status(400).json({ success: false, message: 'Invalid Google auth intent.' });
-    }
-
-    if (intent === 'login' && !firmSlug) {
-      return res.status(400).json({ success: false, message: 'firmSlug is required for Google auth.' });
-    }
-
-    if (intent === 'signup' && setupToken && !firmSlug) {
-      return res.status(400).json({ success: false, message: 'firmSlug is required for setup flow.' });
-    }
-
-    const candidateOrigin = req.query?.returnTo || req.query?.frontendUrl || req.headers?.origin || req.headers?.referer;
-    const returnOrigin = resolveAllowedFrontendOrigin(candidateOrigin)
-      || resolveAllowedFrontendOrigin(process.env.FRONTEND_URL)
-      || DEFAULT_PUBLIC_FRONTEND_ORIGIN;
-
-    const targetBackendUrl = getBackendOriginFromReq(req)
-      || getTargetBackendForOrigin(returnOrigin)
-      || null;
-
-    const isWorkspaceSignup = intent === 'signup' && !setupToken;
-
-    const oauthClient = getGoogleOAuthClient(env);
-    const state = signGoogleState({
-      nonce: crypto.randomUUID(),
-      intent,
-      mode: isWorkspaceSignup ? 'workspace_signup' : (setupToken ? 'invite_setup' : 'login'),
-      firmSlug: firmSlug || null,
-      setupToken: setupToken || null,
-      firmName: firmName || null,
-      phone: phone || null,
-      agreedToPilotTerms,
-      returnOrigin,
-      targetBackendUrl,
-      issuedAt: Date.now(),
-    });
-
-    const authUrl = oauthClient.generateAuthUrl({
-      access_type: 'offline',
-      prompt: 'consent',
-      scope: ['openid', 'email', 'profile'],
-      state,
-    });
-
-    return res.redirect(authUrl);
-  } catch (error) {
-    if (error?.code === 'FEATURE_DISABLED' || error?.statusCode === 503) {
-      return res.status(503).json({ success: false, message: 'Google auth is currently disabled.' });
-    }
-    return res.status(500).json({ success: false, message: 'Unable to start Google auth flow.' });
-  }
-};
-
-const handleGoogleWorkspaceSignupCallback = async ({
-  req,
-  respond,
-  state,
-  googleSub,
-  googleEmail,
-  googleName,
-  resolvedFirmSlug,
-  returnOrigin = null,
-}) => {
-  const existingUser = await User.findOne({
-    email: googleEmail,
-    status: { $ne: 'deleted' },
-  });
-
-  if (existingUser) {
-    if (existingUser.lockedByAdmin) {
-      const primaryAdmin = await User.findOne({ firmId: existingUser.firmId, isPrimaryAdmin: true, status: { $ne: 'deleted' } }).select('email');
-      return respond({
-        error: 'ACCOUNT_LOCKED_BY_ADMIN',
-        primaryAdminEmail: primaryAdmin?.email || '',
-        firmSlug: resolvedFirmSlug,
-      });
-    }
-
-    const tenantContext = await resolveCanonicalTenantForUser(existingUser);
-    if (!tenantContext || !isActiveStatus(tenantContext.status)) {
-      return respond({
-        error: 'FIRM_INACTIVE',
-        firmSlug: tenantContext?.firmSlug || resolvedFirmSlug || null,
-      });
-    }
-
-    if (!existingUser.authProviders?.google?.googleId) {
-      existingUser.authProviders = buildGoogleLinkedAuthProviders(existingUser, googleSub);
-      await existingUser.save();
-    }
-
-    await ensureCanonicalXid(existingUser);
-    const exchangeToken = await issueGoogleExchangeToken({
-      userId: existingUser._id,
-      firmId: existingUser.firmId,
-      xID: existingUser.xID || existingUser.xid,
-    });
-
-    return respond({
-      exchangeToken,
-      firmSlug: tenantContext.firmSlug,
-      mode: 'login',
-    });
-  }
-
-  const firmName = String(state.firmName || '').trim();
-  if (firmName) {
-    const provisioned = await provisionGoogleWorkspaceAccount({
-      req,
-      name: googleName,
-      email: googleEmail,
-      firmName,
-      phone: state.phone || null,
-      googleSubject: googleSub,
-      returnOrigin,
-    });
-    if (!provisioned) {
-      return respond({ error: 'SIGNUP_FAILED' });
-    }
-
-    return respond({
-      exchangeToken: provisioned.exchangeToken,
-      firmSlug: provisioned.created.firmSlug,
-      mode: 'signup',
-    });
-  }
-
-  const googlePendingToken = signGoogleState({
-    googleSub,
-    googleEmail,
-    googleName: googleName || '',
-    phone: state.phone || '',
-    purpose: 'google_workspace_signup',
-    issuedAt: Date.now(),
-  });
-
-  return respond({
-    mode: 'signup_pending',
-    googlePendingToken,
-    name: googleName || '',
-    email: googleEmail,
-  });
-};
-
-const handleGoogleTenantAuthCallback = async ({
-  respond,
-  intent,
-  state,
-  resolvedFirmSlug,
-  googleSub,
-  googleEmail,
-}) => {
-  const tenant = await resolveTenantBySlug(resolvedFirmSlug);
-  if (!tenant || !isActiveStatus(tenant.status)) {
-    return respond({ error: 'FIRM_INACTIVE', firmSlug: resolvedFirmSlug });
-  }
-
-  const tenantCandidateIds = [
-    tenant.tenantId,
-    tenant.defaultClientId,
-    tenant.legacyFirmId,
-    tenant.ownershipFirmId,
-  ].filter(Boolean);
-
-  const tenantScopedUserQuery = {
-    email: googleEmail,
-    status: { $ne: 'deleted' },
-    $or: [
-      { firmId: { $in: tenantCandidateIds } },
-      { defaultClientId: { $in: tenantCandidateIds } },
-    ],
-  };
-
-  let user = null;
-
-  if (intent === 'signup') {
-    const setupTokenHash = emailService.hashToken(String(state.setupToken || ''));
-    const now = new Date();
-    user = await User.findOne({
-      ...tenantScopedUserQuery,
-      setupTokenUsedAt: null,
-      $or: [
-        { setupTokenHash },
-        { passwordSetupTokenHash: setupTokenHash },
-      ],
-    });
-
-    const tokenExpiresAt = user?.setupTokenExpiresAt || user?.passwordSetupExpires || null;
-    if (!user || !tokenExpiresAt || tokenExpiresAt < now) {
-      return respond({ error: 'SETUP_TOKEN_INVALID', firmSlug: resolvedFirmSlug });
-    }
-
-    user.status = 'active';
-    user.isActive = true;
-    user.setupTokenUsedAt = now;
-    user.setupTokenHash = null;
-    user.setupTokenExpiresAt = null;
-    user.passwordSetupTokenHash = null;
-    user.passwordSetupExpires = null;
-    user.mustSetPassword = false;
-    user.mustChangePassword = false;
-    user.passwordSetAt = now;
-    user.emailVerified = true;
-    user.emailVerifiedAt = now;
-    user.verificationMethod = 'GOOGLE';
-    user.authProviders = buildGoogleLinkedAuthProviders(user, googleSub, now);
-    await user.save();
-
-    if (tenant.legacyFirmId) {
-      await Firm.updateOne(
-        { _id: tenant.legacyFirmId, status: 'pending_setup' },
-        { $set: { status: 'active' } }
-      );
-    }
-    if (tenant.tenantId) {
-      await Client.updateOne(
-        { _id: tenant.tenantId, status: { $in: ['pending_setup', 'PENDING'] } },
-        { $set: { status: 'ACTIVE' } }
-      );
-    }
-  } else {
-    user = await User.findOne(tenantScopedUserQuery);
-
-    if (!user || !isActiveStatus(user.status) || !user.isActive) {
-      return respond({ error: 'ACCOUNT_NOT_FOUND', firmSlug: resolvedFirmSlug });
-    }
-
-    if (user.lockedByAdmin) {
-      const primaryAdmin = await User.findOne({
-        $or: [
-          { firmId: { $in: tenantCandidateIds } },
-          { defaultClientId: { $in: tenantCandidateIds } },
-        ],
-        isPrimaryAdmin: true,
-        status: { $ne: 'deleted' },
-      }).select('email');
-      return respond({
-        error: 'ACCOUNT_LOCKED_BY_ADMIN',
-        primaryAdminEmail: primaryAdmin?.email || '',
-        firmSlug: resolvedFirmSlug,
-      });
-    }
-
-    const existingGoogleId = String(user?.authProviders?.google?.googleId || '').trim();
-    if (existingGoogleId && existingGoogleId !== googleSub) {
-      return respond({ error: 'GOOGLE_ACCOUNT_MISMATCH', firmSlug: resolvedFirmSlug });
-    }
-
-    if (!existingGoogleId) {
-      user.authProviders = buildGoogleLinkedAuthProviders(user, googleSub);
-      await user.save();
-    }
-  }
-
-  await ensureCanonicalXid(user);
-  const exchangeToken = await issueGoogleExchangeToken({
-    userId: user._id,
-    firmId: user.firmId,
-    xID: user.xID || user.xid,
-  });
-
-  return respond({
-    exchangeToken,
-    firmSlug: resolvedFirmSlug,
-    mode: intent,
-  });
-};
-
-const googleAuthCallback = async (req, res) => {
-  let resolvedFirmSlug = null;
-  let returnOrigin = null;
-  const respond = (params) => redirectGoogleResult(res, params, returnOrigin);
-
-  try {
-    ensureGoogleAuthEnabled();
-    const rawState = String(req.query?.state || '');
-    const code = String(req.query?.code || '').trim();
-    const oauthError = String(req.query?.error || '').trim();
-    const state = parseGoogleState(rawState);
-    const routingHints = state
-      ? {
-          returnOrigin: resolveAllowedFrontendOrigin(state.returnOrigin),
-          targetBackendUrl: resolveAllowedBackendOrigin(state.targetBackendUrl),
-        }
-      : peekGoogleStateRouting(rawState);
-
-    returnOrigin = routingHints.returnOrigin || null;
-
-    // Cross-backend callback delegation:
-    // Forward to the allowlisted target backend (which verifies state HMAC with its own JWT_SECRET).
-    const targetBackendUrl = routingHints.targetBackendUrl || getTargetBackendForOrigin(returnOrigin);
-    const currentBackendOrigin = getBackendOriginFromReq(req);
-
-    if (targetBackendUrl && currentBackendOrigin && targetBackendUrl !== currentBackendOrigin) {
-      const redirectTarget = new URL('/api/auth/google/callback', targetBackendUrl);
-      if (code) redirectTarget.searchParams.set('code', code);
-      if (oauthError) redirectTarget.searchParams.set('error', oauthError);
-      if (rawState) redirectTarget.searchParams.set('state', rawState);
-      return res.redirect(redirectTarget.toString());
-    }
-
-    if (oauthError) {
-      return respond({ error: oauthError, firmSlug: state?.firmSlug || null });
-    }
-
-    if (!code || !state) {
-      return respond({ error: 'INVALID_REQUEST' });
-    }
-
-    if (!state.issuedAt || (Date.now() - Number(state.issuedAt)) > GOOGLE_AUTH_STATE_TTL_MS) {
-      return respond({ error: 'STATE_EXPIRED', firmSlug: state?.firmSlug || null });
-    }
-
-    const intent = String(state.intent || '').toLowerCase();
-    resolvedFirmSlug = normalizeFirmSlug(state.firmSlug || '');
-    const isWorkspaceSignup = intent === 'signup' && !state.setupToken;
-
-    if (!isWorkspaceSignup && (!['login', 'signup'].includes(intent) || !resolvedFirmSlug)) {
-      return respond({ error: 'INVALID_REQUEST' });
-    }
-
-    const oauthClient = getGoogleOAuthClient(env);
-    const { tokens } = await oauthClient.getToken(code);
-    oauthClient.setCredentials(tokens);
-
-    const ticket = await oauthClient.verifyIdToken({
-      idToken: tokens.id_token,
-      audience: process.env.GOOGLE_CLIENT_ID,
-    });
-    const profile = ticket.getPayload();
-    const googleSub = String(profile?.sub || '').trim();
-    const googleEmail = String(profile?.email || '').trim().toLowerCase();
-    const googleName = String(profile?.name || profile?.given_name || '').trim();
-    const emailVerified = profile?.email_verified === true;
-
-    if (!googleSub || !googleEmail || !emailVerified) {
-      return respond({ error: 'GOOGLE_IDENTITY_INVALID', firmSlug: resolvedFirmSlug });
-    }
-
-    if (isWorkspaceSignup) {
-      return await handleGoogleWorkspaceSignupCallback({
-        req,
-        respond,
-        state,
-        googleSub,
-        googleEmail,
-        googleName,
-        resolvedFirmSlug,
-        returnOrigin,
-      });
-    }
-
-    return await handleGoogleTenantAuthCallback({
-      respond,
-      intent,
-      state,
-      resolvedFirmSlug,
-      googleSub,
-      googleEmail,
-    });
-  } catch (error) {
-    log.error('[AUTH][googleAuthCallback] Google auth callback failed', error);
-    return respond({ error: 'GOOGLE_AUTH_FAILED', firmSlug: resolvedFirmSlug });
-  }
-};
-
-const completeGoogleSignup = async (req, res) => {
-  try {
-    ensureGoogleAuthEnabled();
-    const googlePendingToken = String(req.body?.googlePendingToken || '').trim();
-    const firmName = String(req.body?.firmName || '').trim();
-    const phone = String(req.body?.phone || '').trim();
-
-    if (!googlePendingToken) {
-      return res.status(400).json({ success: false, message: 'googlePendingToken is required.' });
-    }
-    if (!firmName) {
-      return res.status(400).json({ success: false, message: 'Firm name is required.' });
-    }
-
-    const payload = parseGoogleState(googlePendingToken);
-    if (!payload || payload.purpose !== 'google_workspace_signup') {
-      return res.status(400).json({ success: false, message: 'Invalid or expired Google signup session. Please try again.' });
-    }
-
-    if (!payload.issuedAt || (Date.now() - Number(payload.issuedAt)) > GOOGLE_AUTH_STATE_TTL_MS) {
-      return res.status(400).json({ success: false, message: 'Google signup session expired. Please sign in with Google again.' });
-    }
-
-    const googleEmail = String(payload.googleEmail || '').trim().toLowerCase();
-    const googleSub = String(payload.googleSub || '').trim();
-    const googleName = String(payload.googleName || '').trim();
-    const resolvedPhone = phone || String(payload.phone || '').trim() || null;
-
-    if (!googleEmail || !googleSub) {
-      return res.status(400).json({ success: false, message: 'Invalid Google identity in session.' });
-    }
-
-    const existing = await User.findOne({
-      email: googleEmail,
-      status: { $ne: 'deleted' },
-    });
-    if (existing) {
-      return res.status(409).json({ success: false, message: 'An account with this Google email already exists.' });
-    }
-
-    const provisioned = await provisionGoogleWorkspaceAccount({
-      req,
-      name: googleName,
-      email: googleEmail,
-      firmName,
-      phone: resolvedPhone,
-      googleSubject: googleSub,
-    });
-    if (!provisioned) {
-      return res.status(500).json({ success: false, message: 'Failed to create firm and admin.' });
-    }
-
-    const { created, exchangeToken } = provisioned;
-    return res.status(201).json({
-      success: true,
-      message: 'Workspace created successfully with Google authentication.',
-      data: {
-        exchangeToken,
-        firmSlug: created.firmSlug,
-        firmUrl: created.firmUrl,
-        xid: created.adminXID,
-      },
-    });
-  } catch (error) {
-    log.error('[AUTH][completeGoogleSignup] Error completing Google signup', error);
-    return res.status(500).json({ success: false, message: 'Unable to complete workspace setup right now.' });
-  }
-};
-
-const exchangeGoogleAuth = async (req, res) => {
-  try {
-    const exchangeToken = String(req.body?.exchangeToken || '').trim();
-    if (!exchangeToken) {
-      return res.status(400).json({ success: false, message: 'exchangeToken is required.' });
-    }
-
-    const session = await LoginSession.findOne({
-      tokenHash: hashLoginSessionToken(exchangeToken),
-      consumedAt: null,
-      expiresAt: { $gt: new Date() },
-    });
-
-    if (!session) {
-      return res.status(401).json({ success: false, message: 'Invalid or expired Google login token.' });
-    }
-
-    const user = await User.findOne({
-      _id: session.userId,
-      $or: [
-        { firmId: session.firmId },
-        { defaultClientId: session.firmId },
-      ],
-      status: 'active',
-      isActive: true,
-    });
-
-    if (!user) {
-      return res.status(401).json({ success: false, message: 'Invalid authentication token.' });
-    }
-
-    await LoginSession.updateOne(
-      { _id: session._id, consumedAt: null },
-      { $set: { consumedAt: new Date() } }
-    );
-
-    const response = await buildSuccessfulLoginPayload(req, user, {
-      authMethod: 'Google OAuth',
-      resource: 'auth/google/exchange',
-      mfaRequired: false,
-    });
-
-    // CRITICAL FIX: Set HTTP-only session cookies so the browser is authenticated.
-    // Without this, the accessToken/refreshToken only exist in the JSON response body
-    // and the immediately-following fetchProfile() call gets 401 (no cookie present).
-    // This mirrors the pattern used by all other login endpoints (e.g. line 969).
-    authSessionService.setAuthCookies(res, {
-      accessToken: response.accessToken,
-      refreshToken: response.refreshToken,
-    });
-
-    const responseBody = { ...response };
-    delete responseBody.accessToken;
-    delete responseBody.refreshToken;
-
-    return res.json(responseBody);
-  } catch (error) {
-    return res.status(500).json({ success: false, message: 'Google sign-in failed.' });
-  }
-};
+const startGoogleAuth = async (req, res) => authGoogleHandlers.startGoogleAuth(req, res);
+const googleAuthCallback = async (req, res) => authGoogleHandlers.googleAuthCallback(req, res);
+const completeGoogleSignup = async (req, res) => authGoogleHandlers.completeGoogleSignup(req, res);
+const exchangeGoogleAuth = async (req, res) => authGoogleHandlers.exchangeGoogleAuth(req, res);
 
 
 module.exports = {
