@@ -144,6 +144,173 @@ async function testCleanupStaleTmpUploads() {
   console.log('testCleanupStaleTmpUploads passed.');
 }
 
+async function testPublicUploadCleanupAndHtmlEscaping() {
+  console.log('Running testPublicUploadCleanupAndHtmlEscaping...');
+  const { escapeHtml } = require('../src/utils/html.utils');
+  assert.strictEqual(
+    escapeHtml('<img src=x onerror="alert(1)"> & \'quote\''),
+    '&lt;img src=x onerror=&quot;alert(1)&quot;&gt; &amp; &#39;quote&#39;'
+  );
+
+  // Stub bcrypt before loading uploadSession.controller / service
+  const bcryptPath = require.resolve('bcrypt');
+  const originalBcrypt = require.cache[bcryptPath];
+  require.cache[bcryptPath] = {
+    id: bcryptPath,
+    filename: bcryptPath,
+    loaded: true,
+    exports: { compare: async () => true, hash: async (v) => v },
+  };
+
+  const privateDir = path.resolve(__dirname, '../uploads/private');
+  fs.mkdirSync(privateDir, { recursive: true });
+  const rejectedUploadPath = path.join(privateDir, `rejected-${Date.now()}.exe`);
+  fs.writeFileSync(rejectedUploadPath, 'bad-bytes');
+
+  const emailSvcPath = require.resolve('../src/services/email.service');
+  const originalEmail = require.cache[emailSvcPath];
+  const caseIdPath = require.resolve('../src/utils/caseIdentifier');
+  const originalCaseId = require.cache[caseIdPath];
+  const reposPath = require.resolve('../src/repositories');
+  const originalRepos = require.cache[reposPath];
+  const uploadSvcPath = require.resolve('../src/services/uploadSession.service');
+  const originalUploadSvc = require.cache[uploadSvcPath];
+  const emailCapPath = require.resolve('../src/models/EmailCapture.model');
+  const originalEmailCap = require.cache[emailCapPath];
+  const commentPath = require.resolve('../src/models/Comment.model');
+  const originalComment = require.cache[commentPath];
+  const ctrlPath = require.resolve('../src/controllers/uploadSession.controller');
+  const originalCtrl = require.cache[ctrlPath];
+
+  const sentEmails = [];
+  try {
+    // 1. enforceUploadSecurity cleans up rejected disk file
+    const { enforceUploadSecurity } = require('../src/middleware/uploadProtection.middleware');
+    const secRes = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json() { return this; } };
+    await enforceUploadSecurity({
+      file: { path: rejectedUploadPath, originalname: 'bad.exe', mimetype: 'application/x-msdownload', size: 9 },
+    }, secRes, () => {});
+    assert.strictEqual(secRes.statusCode, 400);
+    assert.strictEqual(fs.existsSync(rejectedUploadPath), false, 'enforceUploadSecurity must delete rejected file');
+
+    // 2. uploadDocument cleans up disk file on validation / token error
+    const rejectedControllerPath = path.join(privateDir, `rejected-ctrl-${Date.now()}.txt`);
+    fs.writeFileSync(rejectedControllerPath, 'not-a-pdf');
+
+    delete require.cache[ctrlPath];
+    require.cache[emailSvcPath] = {
+      id: emailSvcPath,
+      filename: emailSvcPath,
+      loaded: true,
+      exports: { sendEmail: async (payload) => { sentEmails.push(payload); return { success: true }; } },
+    };
+    require.cache[caseIdPath] = {
+      id: caseIdPath,
+      filename: caseIdPath,
+      loaded: true,
+      exports: { resolveCaseIdentifier: async () => 'INT-1' },
+    };
+    require.cache[reposPath] = {
+      id: reposPath,
+      filename: reposPath,
+      loaded: true,
+      exports: {
+        CaseRepository: {
+          findByInternalId: async () => ({
+            caseId: 'CASE-HTML',
+            firmId: 'FIRM-1',
+            title: '<script>evilTitle()</script>',
+            clientEmail: 'client@example.com',
+          }),
+          updateByCaseId: async () => {},
+        },
+      },
+    };
+    require.cache[uploadSvcPath] = {
+      id: uploadSvcPath,
+      filename: uploadSvcPath,
+      loaded: true,
+      exports: {
+        createUploadSession: async () => ({ token: 'tok-safe', expiresAt: new Date(Date.now() + 3600_000) }),
+        validateUploadSession: async () => { throw new Error('Invalid token'); },
+        rotateUploadSessionPin: async () => {},
+      },
+    };
+    require.cache[emailCapPath] = {
+      id: emailCapPath,
+      filename: emailCapPath,
+      loaded: true,
+      exports: { create: async () => ({}) },
+    };
+    require.cache[commentPath] = {
+      id: commentPath,
+      filename: commentPath,
+      loaded: true,
+      exports: { create: async () => ({}) },
+    };
+
+    const { uploadDocument, generateUploadLink } = require('../src/controllers/uploadSession.controller');
+    const upRes = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await uploadDocument({
+      params: { token: 'bad' },
+      body: {},
+      file: { path: rejectedControllerPath, mimetype: 'text/plain', size: 9, originalname: 'bad.txt' },
+    }, upRes);
+    assert.strictEqual(upRes.statusCode, 400);
+    assert.strictEqual(fs.existsSync(rejectedControllerPath), false, 'uploadDocument must delete temp file on rejection');
+
+    // 3. generateUploadLink escapes HTML in customBody and clientMessage/title
+    const linkResA = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await generateUploadLink({
+      params: { caseId: 'CASE-HTML' },
+      get: () => 'localhost',
+      user: { firmId: 'FIRM-1', role: 'Admin', email: 'a@firm.com', name: '<b>Admin</b>', firmName: '<Firm>' },
+      body: {
+        sendEmail: true,
+        customBody: 'Hello <script>alert(1)</script>\n[Upload Link]',
+      },
+    }, linkResA);
+    assert.strictEqual(linkResA.statusCode, 200);
+    assert.strictEqual(sentEmails.length, 1);
+    assert.ok(!sentEmails[0].html.includes('<script>alert(1)</script>'));
+    assert.ok(sentEmails[0].html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(sentEmails[0].html.includes('/upload/tok-safe'), 'Upload Link placeholder should still expand');
+
+    const linkResB = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await generateUploadLink({
+      params: { caseId: 'CASE-HTML' },
+      get: () => 'localhost',
+      user: { firmId: 'FIRM-1', role: 'Admin', email: 'a@firm.com', name: '<b>Admin</b>', firmName: '<Firm>' },
+      body: {
+        sendEmail: true,
+        clientMessage: '<img src=x onerror=alert(2)>',
+      },
+    }, linkResB);
+    assert.strictEqual(sentEmails.length, 2);
+    assert.ok(!sentEmails[1].html.includes('<script>evilTitle()</script>'));
+    assert.ok(!sentEmails[1].html.includes('<img src=x onerror=alert(2)>'));
+    assert.ok(sentEmails[1].html.includes('&lt;img src=x onerror=alert(2)&gt;'));
+  } finally {
+    if (originalBcrypt) require.cache[bcryptPath] = originalBcrypt;
+    else delete require.cache[bcryptPath];
+    if (originalEmail) require.cache[emailSvcPath] = originalEmail;
+    else delete require.cache[emailSvcPath];
+    if (originalCaseId) require.cache[caseIdPath] = originalCaseId;
+    else delete require.cache[caseIdPath];
+    if (originalRepos) require.cache[reposPath] = originalRepos;
+    else delete require.cache[reposPath];
+    if (originalUploadSvc) require.cache[uploadSvcPath] = originalUploadSvc;
+    else delete require.cache[uploadSvcPath];
+    if (originalEmailCap) require.cache[emailCapPath] = originalEmailCap;
+    else delete require.cache[emailCapPath];
+    if (originalComment) require.cache[commentPath] = originalComment;
+    else delete require.cache[commentPath];
+    if (originalCtrl) require.cache[ctrlPath] = originalCtrl;
+    else delete require.cache[ctrlPath];
+  }
+  console.log('testPublicUploadCleanupAndHtmlEscaping passed.');
+}
+
 async function run() {
   try {
     testGetMimeType();
@@ -152,6 +319,7 @@ async function run() {
     await testEnsureDirectoryExists();
     await testCleanupTempFile();
     await testCleanupStaleTmpUploads();
+    await testPublicUploadCleanupAndHtmlEscaping();
     console.log('All fileUtils tests passed.');
   } catch (err) {
     console.error('Test failed:', err);

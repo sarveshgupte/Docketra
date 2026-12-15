@@ -145,11 +145,27 @@ export const UploadPage = () => {
     }
   }, [isTurnstileConfigured, pageStatus, turnstileSiteKey]);
 
+  const ALLOWED_UPLOAD_TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
+  const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!files.length) {
       setStatus('error');
       setErrorMessage('Please choose at least one file first.');
+      return;
+    }
+
+    const invalidFile = files.find(
+      (file) => (file.type && !ALLOWED_UPLOAD_TYPES.includes(file.type)) || file.size > MAX_UPLOAD_BYTES
+    );
+    if (invalidFile) {
+      setStatus('error');
+      setErrorMessage(
+        invalidFile.size > MAX_UPLOAD_BYTES
+          ? `"${invalidFile.name}" exceeds the 10 MB limit. Upload a smaller file.`
+          : `"${invalidFile.name}" is not a supported format. Upload PDF, PNG, or JPG files.`
+      );
       return;
     }
 
@@ -187,10 +203,10 @@ export const UploadPage = () => {
           },
           body: formData,
         });
-        const payload = await response.json();
+        const payload = await response.json().catch(() => null);
 
         if (!response.ok || !payload?.success) {
-          throw new Error(payload?.message || 'Upload failed. Please try again.');
+          throw new Error(payload?.message || 'Upload failed. Please check the file and try again.');
         }
 
         setProgress(Math.round(((index + 1) / files.length) * 100));
@@ -227,7 +243,7 @@ export const UploadPage = () => {
           'Idempotency-Key': generateUUID(),
         },
       });
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.success) {
         throw new Error(payload?.message || 'Unable to send PIN. Please contact your advisor.');
       }
@@ -242,14 +258,14 @@ export const UploadPage = () => {
   return (
     <div style={pageStyle}>
       <main style={cardStyle}>
-        {pageStatus === 'loading' ? <p>Loading upload link...</p> : null}
+        {pageStatus === 'loading' ? <p role="status" aria-live="polite">Loading upload link...</p> : null}
 
         {pageStatus === 'error' ? (
-          <p style={{ color: 'var(--dt-error)', margin: 0 }}>{errorMessage || 'This upload link has expired.'}</p>
+          <p role="alert" style={{ color: 'var(--dt-error)', margin: 0 }}>{errorMessage || 'This upload link has expired.'}</p>
         ) : null}
 
         {status === 'success' ? (
-          <div style={{ color: 'var(--dt-success)', margin: 0 }}>
+          <div role="status" aria-live="polite" style={{ color: 'var(--dt-success)', margin: 0 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>Documents received</p>
             <p style={{ marginTop: '8px' }}>Our team will review your documents and get back to you.</p>
           </div>
@@ -288,7 +304,7 @@ export const UploadPage = () => {
                 >
                   {requestingPin ? 'Sending PIN…' : 'Request PIN on email'}
                 </button>
-                {pinHelpMessage ? <p style={{ color: 'var(--dt-success)', marginTop: '8px', marginBottom: 0 }}>{pinHelpMessage}</p> : null}
+                {pinHelpMessage ? <p role="status" aria-live="polite" style={{ color: 'var(--dt-success)', marginTop: '8px', marginBottom: 0 }}>{pinHelpMessage}</p> : null}
               </div>
             ) : null}
 
@@ -357,7 +373,8 @@ export const UploadPage = () => {
                   </p>
                 </>
               )}
-              <div
+              <label
+                htmlFor="upload-file-input"
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
@@ -366,23 +383,30 @@ export const UploadPage = () => {
                   setErrorMessage('');
                 }}
                 style={{
+                  display: 'block',
                   border: '1px dashed var(--dt-border-strong)',
                   borderRadius: '8px',
                   padding: '14px',
                   marginBottom: '10px',
+                  cursor: 'pointer',
                 }}
               >
-                Drag & Drop files here or click to upload
-              </div>
+                Drag &amp; drop files here, or click to select files
+              </label>
               <input
+                id="upload-file-input"
                 type="file"
                 multiple
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 onChange={(event) => {
                   setFiles([...(event.target.files || [])]);
                   setStatus('idle');
                   setErrorMessage('');
                 }}
               />
+              <div style={{ marginTop: '6px', color: 'var(--dt-text-muted)', fontSize: '12px' }}>
+                Accepted formats: PDF, PNG, JPG (up to 10 MB per file)
+              </div>
               <div style={{ marginTop: '8px', color: 'var(--dt-text-muted)', fontSize: '14px' }}>
                 {files.length
                   ? files.map((file, index) => <div key={`${file.name}-${index}`}>{file.name}</div>)
@@ -437,13 +461,13 @@ export const UploadPage = () => {
             </button>
 
             {uploading ? (
-              <p style={{ color: 'var(--dt-text)', marginTop: '12px' }}>
+              <p role="status" aria-live="polite" style={{ color: 'var(--dt-text)', marginTop: '12px' }}>
                 Uploading... please wait ({progress}%)
               </p>
             ) : null}
 
             {status === 'error' ? (
-              <p style={{ color: 'var(--dt-error)', marginTop: '12px' }}>
+              <p role="alert" style={{ color: 'var(--dt-error)', marginTop: '12px' }}>
                 {errorMessage || 'Upload failed. Please try again.'}
               </p>
             ) : null}

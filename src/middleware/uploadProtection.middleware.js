@@ -5,6 +5,7 @@ const net = require('net');
 const { randomUUID } = require('crypto');
 const config = require('../config/config');
 const log = require('../utils/log');
+const { cleanupTempFile } = require('../utils/tempFile');
 
 const uploadRoot = path.join(__dirname, '../../uploads/private');
 const ensureUploadRoot = () => {
@@ -133,16 +134,21 @@ const createSecureUpload = ({ memory = false } = {}) => {
   });
 };
 
+const rejectUpload = async (res, status, error, message, filePath) => {
+  await cleanupTempFile(filePath);
+  return res.status(status).json({
+    success: false,
+    error,
+    message,
+  });
+};
+
 const enforceUploadSecurity = async (req, res, next) => {
   if (!req.file) return next();
   try {
     const fileBuffer = await readFileBuffer(req.file);
     if (!fileBuffer) {
-      return res.status(400).json({
-        success: false,
-        error: 'FILE_UPLOAD_REJECTED',
-        message: 'Unable to validate uploaded file',
-      });
+      return rejectUpload(res, 400, 'FILE_UPLOAD_REJECTED', 'Unable to validate uploaded file', req.file.path);
     }
     const sniffedMime = detectMimeFromBuffer(fileBuffer);
     const extension = normalizeExtension(req.file.originalname);
@@ -153,11 +159,7 @@ const enforceUploadSecurity = async (req, res, next) => {
       || sniffedMime !== req.file.mimetype
       || expectedExtension !== extension
     ) {
-      return res.status(400).json({
-        success: false,
-        error: 'FILE_UPLOAD_REJECTED',
-        message: 'Invalid file signature or extension mismatch',
-      });
+      return rejectUpload(res, 400, 'FILE_UPLOAD_REJECTED', 'Invalid file signature or extension mismatch', req.file.path);
     }
 
     const result = await virusScanHook(req.file);
@@ -170,22 +172,14 @@ const enforceUploadSecurity = async (req, res, next) => {
     });
 
     if (!result.passed) {
-      return res.status(400).json({
-        success: false,
-        error: 'FILE_UPLOAD_REJECTED',
-        message: 'Virus scan failed',
-      });
+      return rejectUpload(res, 400, 'FILE_UPLOAD_REJECTED', 'Virus scan failed', req.file.path);
     }
   } catch (error) {
     log.error('[uploadProtection] Virus scan error', {
       fileName: req.file.originalname,
       message: error.message,
     });
-    return res.status(503).json({
-      success: false,
-      error: 'FILE_SCAN_UNAVAILABLE',
-      message: 'File scanning service unavailable',
-    });
+    return rejectUpload(res, 503, 'FILE_SCAN_UNAVAILABLE', 'File scanning service unavailable', req.file.path);
   }
   return next();
 };

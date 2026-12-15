@@ -1,5 +1,6 @@
 const turnstileService = require('../services/turnstile.service');
 const { logSecurityAuditEvent, SECURITY_AUDIT_ACTIONS } = require('../services/securityAudit.service');
+const { cleanupTempFile } = require('../utils/tempFile');
 
 const GENERIC_TURNSTILE_FAILURE_MESSAGE = 'We could not verify this request. Please try again.';
 
@@ -18,6 +19,7 @@ const createTurnstileMiddleware = ({
 
   const token = turnstileService.extractTurnstileToken(req.body);
   if (!token) {
+    await cleanupTempFile(req.file?.path);
     await logSecurityAuditEvent({
       req,
       action: missingAction,
@@ -31,6 +33,7 @@ const createTurnstileMiddleware = ({
   const remoteIp = req.headers?.['cf-connecting-ip'] || req.ip || req.headers?.['x-forwarded-for'];
   const verification = await turnstileService.verifyTurnstileToken({ token, remoteIp });
   if (!verification.success) {
+    await cleanupTempFile(req.file?.path);
     await logSecurityAuditEvent({
       req,
       action: failedAction,

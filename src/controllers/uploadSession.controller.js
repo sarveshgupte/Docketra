@@ -13,6 +13,8 @@ const Client = require('../models/Client.model');
 const Firm = require('../models/Firm.model');
 const { isAiPreCheckEligible } = require('../services/aiDocumentPreCheck.service');
 const { ITEM_STATUSES, toClientFacingChecklist, normalizeChecklistItem, getChecklistSummary, computeComplianceStateFromChecklist } = require('../services/clientRequestChecklist.service');
+const { cleanupTempFile } = require('../utils/tempFile');
+const { escapeHtml } = require('../utils/html.utils');
 
 async function resolveClientEmail(caseData, firmId) {
   const candidates = [
@@ -172,32 +174,39 @@ async function generateUploadLink(req, res) {
       let textContent = '';
 
       if (customBody && typeof customBody === 'string' && customBody.trim()) {
-        const linkBlockHtml = `<div style="margin: 20px 0;"><a href="${uploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Upload Documents & Respond &rarr;</a><p style="color: #64748b; font-size: 13px; margin-top: 10px;">Or copy link: <a href="${uploadLink}" style="color: #0284c7;">${uploadLink}</a></p></div>`;
-        
+        const safeUploadLink = escapeHtml(uploadLink);
+        const linkBlockHtml = `<div style="margin: 20px 0;"><a href="${safeUploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Upload Documents & Respond &rarr;</a><p style="color: #64748b; font-size: 13px; margin-top: 10px;">Or copy link: <a href="${safeUploadLink}" style="color: #0284c7;">${safeUploadLink}</a></p></div>`;
+        const escapedCustomBody = escapeHtml(customBody).replace(/\n/g, '<br>');
+
         if (customBody.includes('[Upload Link]')) {
-          htmlContent = `<div style="font-family: Inter, system-ui, -apple-system, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">${customBody.replace(/\[Upload Link\]/g, linkBlockHtml).replace(/\n/g, '<br>')}</div>`;
+          htmlContent = `<div style="font-family: Inter, system-ui, -apple-system, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">${escapedCustomBody.replace(/\[Upload Link\]/g, linkBlockHtml)}</div>`;
           textContent = customBody.replace(/\[Upload Link\]/g, `\n\nUpload Link: ${uploadLink}\n\n`);
         } else {
-          htmlContent = `<div style="font-family: Inter, system-ui, -apple-system, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">${customBody.replace(/\n/g, '<br>')}<br><br>${linkBlockHtml}</div>`;
+          htmlContent = `<div style="font-family: Inter, system-ui, -apple-system, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">${escapedCustomBody}<br><br>${linkBlockHtml}</div>`;
           textContent = `${customBody}\n\nUpload Link: ${uploadLink}`;
         }
       } else {
+        const safeUploadLink = escapeHtml(uploadLink);
+        const safeSenderName = escapeHtml(senderName);
+        const safeSubjectTitle = escapeHtml(caseData.title || caseData.workType || 'your request');
+        const safeFirmName = escapeHtml(firmName);
+        const safeValidityText = escapeHtml(validityText);
         const formattedMessage = clientMessage
-          ? `<div style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 14px 18px; margin: 16px 0; border-radius: 4px;"><p style="margin: 0; color: #475569; font-size: 13px; font-weight: 600; text-transform: uppercase;">Message from ${senderName}:</p><p style="margin: 6px 0 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;">${clientMessage}</p></div>`
+          ? `<div style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 14px 18px; margin: 16px 0; border-radius: 4px;"><p style="margin: 0; color: #475569; font-size: 13px; font-weight: 600; text-transform: uppercase;">Message from ${safeSenderName}:</p><p style="margin: 6px 0 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;">${escapeHtml(clientMessage).replace(/\n/g, '<br>')}</p></div>`
           : '';
 
         htmlContent = `
           <div style="font-family: Inter, system-ui, -apple-system, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">
             <h2 style="margin-top: 0; color: #0f172a;">Document Request</h2>
             <p>Dear Client,</p>
-            <p>Documents/information have been requested for <strong>${caseData.title || caseData.workType || 'your request'}</strong>.</p>
+            <p>Documents/information have been requested for <strong>${safeSubjectTitle}</strong>.</p>
             ${formattedMessage}
             <p style="margin-top: 24px;">
-              <a href="${uploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Upload Documents & Respond &rarr;</a>
+              <a href="${safeUploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Upload Documents & Respond &rarr;</a>
             </p>
-            <p style="color: #64748b; font-size: 13px; margin-top: 16px;">Link Validity: ${validityText}</p>
-            <p style="color: #64748b; font-size: 13px; margin-top: 12px;">Or copy and paste this secure link into your browser:<br/><a href="${uploadLink}" style="color: #0284c7;">${uploadLink}</a></p>
-            <p style="margin-top: 24px; color: #0f172a;">Best regards,<br/><strong>${firmName}</strong></p>
+            <p style="color: #64748b; font-size: 13px; margin-top: 16px;">Link Validity: ${safeValidityText}</p>
+            <p style="color: #64748b; font-size: 13px; margin-top: 12px;">Or copy and paste this secure link into your browser:<br/><a href="${safeUploadLink}" style="color: #0284c7;">${safeUploadLink}</a></p>
+            <p style="margin-top: 24px; color: #0f172a;">Best regards,<br/><strong>${safeFirmName}</strong></p>
           </div>
         `;
 
@@ -430,6 +439,8 @@ async function getUploadMeta(req, res) {
 }
 
 async function uploadDocument(req, res) {
+  let activeTempFilePath = req.file?.path || null;
+  let handedOffToWorker = false;
   try {
     const { token } = req.params;
     const { pin, comment, checklistItemId } = req.body;
@@ -453,6 +464,7 @@ async function uploadDocument(req, res) {
 
     const destinationPath = path.join(tempDir, path.basename(req.file.path));
     await fs.rename(req.file.path, destinationPath);
+    activeTempFilePath = destinationPath;
 
     const caseData = await CaseRepository.findByCaseId(session.firmId, session.docketId, 'admin');
     if (!caseData) {
@@ -555,6 +567,7 @@ async function uploadDocument(req, res) {
       fileId: caseFile._id,
       checklistItemId: caseFile.checklistItemId || null,
     });
+    handedOffToWorker = true;
 
     // Early auto-unpend: If docket is currently pended, transition PEND -> ASSIGNED
     const { reopenDocketFromClientEmail } = require('../services/docketWorkflow.service');
@@ -572,6 +585,9 @@ async function uploadDocument(req, res) {
 
     return res.json({ success: true, message: 'File upload processed and queued for storage' });
   } catch (err) {
+    if (!handedOffToWorker) {
+      await cleanupTempFile(activeTempFilePath);
+    }
     return res.status(400).json({ success: false, message: err.message });
   }
 }

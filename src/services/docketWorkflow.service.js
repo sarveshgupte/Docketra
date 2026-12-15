@@ -1279,17 +1279,24 @@ async function processExpiredPendedDockets() {
 
       // If reminder hasn't been sent yet, send automated reminder email
       if (!session.reminderSent && clientEmail) {
+        const { escapeHtml } = require('../utils/html.utils');
         const baseUrl = (process.env.FRONTEND_URL || process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, '');
         const uploadLink = `${baseUrl}/upload/${session.token}`;
+        const safeUploadLink = escapeHtml(uploadLink);
+        const safeCaseNumber = escapeHtml(docket.caseNumber);
+        const safeWorkType = escapeHtml(docket.workType || 'Compliance');
+        const safeClientMessage = session.clientMessage
+          ? `<blockquote style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 12px; margin: 16px 0;"><strong>Message from Team:</strong><br/>${escapeHtml(session.clientMessage).replace(/\n/g, '<br/>')}</blockquote>`
+          : '';
 
         await sendEmail({
           to: clientEmail,
           subject: `Reminder: Action required for Docket ${docket.caseNumber}`,
           html: `
             <p>Dear Client,</p>
-            <p>This is a reminder that information/documents are requested for <strong>Docket ${docket.caseNumber}</strong> (${docket.workType || 'Compliance'}).</p>
-            ${session.clientMessage ? `<blockquote style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 12px; margin: 16px 0;"><strong>Message from Team:</strong><br/>${session.clientMessage}</blockquote>` : ''}
-            <p><a href="${uploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 6px; display: inline-block;">Upload Documents & Respond &rarr;</a></p>
+            <p>This is a reminder that information/documents are requested for <strong>Docket ${safeCaseNumber}</strong> (${safeWorkType}).</p>
+            ${safeClientMessage}
+            <p><a href="${safeUploadLink}" style="background-color: #0284c7; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 6px; display: inline-block;">Upload Documents & Respond &rarr;</a></p>
           `,
           text: `Reminder: Action required for Docket ${docket.caseNumber}. Please upload requested documents: ${uploadLink}`,
         });

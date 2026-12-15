@@ -190,6 +190,7 @@ async function testConcurrentExpiredPendedSessionsClaimOnce() {
   let sessionActive = true;
   let caseStatus = 'PENDING';
   let emailsSent = 0;
+  let capturedEmailHtml = '';
   let commentsCreated = 0;
   let auditsWritten = 0;
 
@@ -203,6 +204,7 @@ async function testConcurrentExpiredPendedSessionsClaimOnce() {
         docketId: 'CASE-SESS',
         token: 'tok-1',
         senderEmail: 'client@example.com',
+        clientMessage: '<script>xss()</script>',
         reminderSent: false,
         isActive: !update?.$set?.isActive === false ? true : false,
       };
@@ -222,7 +224,7 @@ async function testConcurrentExpiredPendedSessionsClaimOnce() {
       return { acknowledged: true, modifiedCount: 1 };
     };
     Comment.create = async () => { commentsCreated += 1; return {}; };
-    emailService.sendEmail = async () => { emailsSent += 1; return { success: true }; };
+    emailService.sendEmail = async (payload) => { emailsSent += 1; capturedEmailHtml = payload?.html || ''; return { success: true }; };
     docketAuditService.logDocketEvent = async (payload) => { auditsWritten += 1; return payload; };
     docketAuditService.createLog = async (payload) => payload;
 
@@ -233,6 +235,8 @@ async function testConcurrentExpiredPendedSessionsClaimOnce() {
 
     assert.strictEqual(resA.processedCount + resB.processedCount, 1);
     assert.strictEqual(emailsSent, 1);
+    assert.ok(!capturedEmailHtml.includes('<script>xss()</script>'));
+    assert.ok(capturedEmailHtml.includes('&lt;script&gt;xss()&lt;/script&gt;'));
     assert.strictEqual(commentsCreated, 1);
     assert.strictEqual(auditsWritten, 1);
   } finally {
