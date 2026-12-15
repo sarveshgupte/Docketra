@@ -18,6 +18,7 @@ function freshController() {
 // 1. Verify correct state mapping from internal docket detailed states to client-safe statuses
 async function testStateMapping() {
   const originalFindCase = Case.find;
+  const originalCountCase = Case.countDocuments;
   const originalFindClient = Client.find;
   const originalFindException = DocketException.find;
 
@@ -84,6 +85,7 @@ async function testStateMapping() {
       }),
     }),
   });
+  Case.countDocuments = async () => casesMock.length;
 
   const req = {
     query: { page: '1', limit: '10' },
@@ -143,6 +145,7 @@ async function testStateMapping() {
     console.log('✓ Case status state mappings and information hiding verified');
   } finally {
     Case.find = originalFindCase;
+    Case.countDocuments = originalCountCase;
     Client.find = originalFindClient;
     DocketException.find = originalFindException;
   }
@@ -152,6 +155,7 @@ async function testStateMapping() {
 async function testRoleAndVisibilityBoundaries() {
   const originalFindClient = Client.find;
   const originalFindCase = Case.find;
+  const originalCountCase = Case.countDocuments;
   const originalFindOneCase = Case.findOne;
   const originalFindOneClient = Client.findOne;
   const originalFindException = DocketException.find;
@@ -184,6 +188,7 @@ async function testRoleAndVisibilityBoundaries() {
       }),
     };
   };
+  Case.countDocuments = async () => 0;
 
   const req = {
     query: { page: '1', limit: '10' },
@@ -285,8 +290,117 @@ async function testRoleAndVisibilityBoundaries() {
   } finally {
     Client.find = originalFindClient;
     Case.find = originalFindCase;
+    Case.countDocuments = originalCountCase;
     Case.findOne = originalFindOneCase;
     Client.findOne = originalFindOneClient;
+    DocketException.find = originalFindException;
+  }
+}
+
+async function testFilteredStatusPagination() {
+  const originalFindClient = Client.find;
+  const originalFindCase = Case.find;
+  const originalCountCase = Case.countDocuments;
+  const originalFindException = DocketException.find;
+
+  const id1 = new mongoose.Types.ObjectId();
+  const id2 = new mongoose.Types.ObjectId();
+  const id3 = new mongoose.Types.ObjectId();
+  const id4 = new mongoose.Types.ObjectId();
+  const id5 = new mongoose.Types.ObjectId();
+
+  const allCases = [
+    { _id: id1, caseId: 'DCK-1', title: 'Filed 1', status: 'FILED' },
+    { _id: id2, caseId: 'DCK-2', title: 'Open normal', status: 'OPEN', compliance_state: 'under_preparation' },
+    { _id: id3, caseId: 'DCK-3', title: 'Filed 2', status: 'FILED' },
+    { _id: id4, caseId: 'DCK-4', title: 'Open w/ portal issue ex', status: 'OPEN', compliance_state: 'under_preparation' },
+    { _id: id5, caseId: 'DCK-5', title: 'Filed 3', status: 'FILED' },
+  ];
+
+  const activeExceptions = [
+    { caseInternalId: id4, exceptionType: 'portal_issue', status: 'open' },
+  ];
+
+  const matchesCondition = (doc, cond) => {
+    if (!cond || typeof cond !== 'object') return true;
+    return Object.entries(cond).every(([key, val]) => {
+      if (key === '$and') return val.every((c) => matchesCondition(doc, c));
+      if (key === '$or') return val.some((c) => matchesCondition(doc, c));
+      if (key === '$nor') return !val.some((c) => matchesCondition(doc, c));
+      if (key === 'firmId' || key === 'clientId') return true;
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const docVal = key === 'approval_stage.status' ? doc.approval_stage?.status : doc[key];
+        if ('$in' in val) return val.$in.some((v) => String(v) === String(docVal));
+        if ('$nin' in val) {
+          if ('$exists' in val && val.$exists && docVal === undefined) return false;
+          return !val.$nin.some((v) => String(v) === String(docVal));
+        }
+        return true;
+      }
+      return String(doc[key]) === String(val);
+    });
+  };
+
+  Client.find = () => ({ select: () => ({ lean: async () => [] }) });
+  DocketException.find = () => ({ lean: async () => activeExceptions });
+  Case.find = (query) => {
+    const matched = allCases.filter((c) => matchesCondition(c, query));
+    return {
+      select: () => ({
+        sort: () => ({
+          skip: (s) => ({
+            limit: (l) => ({
+              lean: async () => matched.slice(s, s + l),
+            }),
+          }),
+        }),
+      }),
+    };
+  };
+  Case.countDocuments = async (query) => allCases.filter((c) => matchesCondition(c, query)).length;
+
+  try {
+    const controller = freshController();
+    let resPayload;
+    const res = { json(data) { resPayload = data; return this; } };
+
+    // Request page 2 (limit 2) filtered to status=filed -> 3 total matching, page 2 has DCK-5 and total=3, pages=2
+    await controller.getClientStatusView({
+      query: { page: '2', limit: '2', status: 'filed' },
+      user: { firmId: new mongoose.Types.ObjectId(), role: 'ADMIN' },
+    }, res);
+    assert.strictEqual(resPayload.success, true);
+    assert.strictEqual(resPayload.data.length, 1);
+    assert.strictEqual(resPayload.data[0].caseId, 'DCK-5');
+    assert.strictEqual(resPayload.pagination.total, 3);
+    assert.strictEqual(resPayload.pagination.page, 2);
+    assert.strictEqual(resPayload.pagination.limit, 2);
+    assert.strictEqual(resPayload.pagination.pages, 2);
+
+    // Filter status=portal_issue includes DCK-4 via active exception override
+    await controller.getClientStatusView({
+      query: { page: '1', limit: '10', status: 'portal_issue' },
+      user: { firmId: new mongoose.Types.ObjectId(), role: 'ADMIN' },
+    }, res);
+    assert.strictEqual(resPayload.data.length, 1);
+    assert.strictEqual(resPayload.data[0].caseId, 'DCK-4');
+    assert.strictEqual(resPayload.data[0].status, 'portal_issue');
+    assert.strictEqual(resPayload.pagination.total, 1);
+
+    // Filter status=under_preparation excludes DCK-4 because portal_issue exception overrides it
+    await controller.getClientStatusView({
+      query: { page: '1', limit: '10', status: 'under_preparation' },
+      user: { firmId: new mongoose.Types.ObjectId(), role: 'ADMIN' },
+    }, res);
+    assert.strictEqual(resPayload.data.length, 1);
+    assert.strictEqual(resPayload.data[0].caseId, 'DCK-2');
+    assert.strictEqual(resPayload.pagination.total, 1);
+
+    console.log('✓ Filtered client portal status pagination and exception-override parity verified');
+  } finally {
+    Client.find = originalFindClient;
+    Case.find = originalFindCase;
+    Case.countDocuments = originalCountCase;
     DocketException.find = originalFindException;
   }
 }
@@ -296,6 +410,7 @@ async function run() {
   try {
     await testStateMapping();
     await testRoleAndVisibilityBoundaries();
+    await testFilteredStatusPagination();
     console.log('All Client Portal Status View integration tests passed successfully!');
   } catch (error) {
     console.error('Client Portal Status View tests failed:', error);

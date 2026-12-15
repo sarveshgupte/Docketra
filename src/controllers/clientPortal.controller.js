@@ -21,6 +21,16 @@ const getRestrictedClientIds = async (firmId, userRestrictedDisplayIds) => {
   return restrictedClients.map((c) => c._id);
 };
 
+const CLIENT_DELAY_EXCEPTION_TYPES = [
+  'query_raised',
+  'DSC_authorisation_pending',
+  'client_delay',
+  'payment_pending',
+  'data_mismatch',
+];
+
+const ALL_CLIENT_PORTAL_EXCEPTION_TYPES = ['portal_issue', ...CLIENT_DELAY_EXCEPTION_TYPES];
+
 // State mapping: Internal docket detailed states to client-safe statuses
 const mapToClientSafeStatus = (caseItem) => {
   // If there are active exceptions, they override standard status mapping
@@ -30,13 +40,7 @@ const mapToClientSafeStatus = (caseItem) => {
       return 'portal_issue';
     }
     const hasClientDelay = caseItem.activeExceptions.some((ex) =>
-      [
-        'query_raised',
-        'DSC_authorisation_pending',
-        'client_delay',
-        'payment_pending',
-        'data_mismatch',
-      ].includes(ex.exceptionType)
+      CLIENT_DELAY_EXCEPTION_TYPES.includes(ex.exceptionType)
     );
     if (hasClientDelay) {
       return 'requested_from_client';
@@ -121,10 +125,102 @@ const transformToClientSafeView = (caseItem) => {
   };
 };
 
+const INTRINSIC_FILED = { status: 'FILED' };
+const INTRINSIC_CLOSED = { status: { $in: ['RESOLVED', 'CLOSED'] } };
+const INTRINSIC_PORTAL_ISSUE = {
+  $or: [
+    { compliance_state: 'blocked' },
+    { pendingReason: 'blocked' },
+    { blockerType: { $exists: true, $nin: [null, ''] } },
+    { status: 'QC_FAILED' },
+  ],
+};
+const INTRINSIC_REQUESTED_FROM_CLIENT = {
+  $or: [
+    { compliance_state: 'awaiting_client' },
+    { pendingReason: 'waiting_client' },
+    { status: { $in: ['PENDING', 'PENDED'] } },
+  ],
+};
+const INTRINSIC_AWAITING_APPROVAL = {
+  $or: [
+    { status: { $in: ['QC_PENDING', 'SUBMITTED', 'UNDER_REVIEW'] } },
+    { 'approval_stage.status': 'pending' },
+  ],
+};
+
+// Translates a client-safe status filter into a MongoDB Case condition matching mapToClientSafeStatus precedence.
+const buildClientStatusFilter = ({ status, portalIssueIds = [], clientDelayIds = [] }) => {
+  const notPortalIssueEx = portalIssueIds.length ? [{ _id: { $nin: portalIssueIds } }] : [];
+  const notClientDelayEx = clientDelayIds.length ? [{ _id: { $nin: clientDelayIds } }] : [];
+  const noOverrideEx = [...notPortalIssueEx, ...notClientDelayEx];
+  const notFiledOrClosed = [{ $nor: [INTRINSIC_FILED, INTRINSIC_CLOSED] }];
+
+  switch (status) {
+    case 'portal_issue': {
+      const intrinsicBranch = {
+        $and: [...notClientDelayEx, ...notFiledOrClosed, INTRINSIC_PORTAL_ISSUE],
+      };
+      return portalIssueIds.length
+        ? { $or: [{ _id: { $in: portalIssueIds } }, intrinsicBranch] }
+        : intrinsicBranch;
+    }
+    case 'requested_from_client': {
+      const intrinsicBranch = {
+        $and: [
+          ...notPortalIssueEx,
+          ...notFiledOrClosed,
+          { $nor: [INTRINSIC_PORTAL_ISSUE] },
+          INTRINSIC_REQUESTED_FROM_CLIENT,
+        ],
+      };
+      const delayBranch = clientDelayIds.length
+        ? [{ $and: [...notPortalIssueEx, { _id: { $in: clientDelayIds } }] }]
+        : [];
+      return delayBranch.length
+        ? { $or: [...delayBranch, intrinsicBranch] }
+        : intrinsicBranch;
+    }
+    case 'filed':
+      return { $and: [...noOverrideEx, INTRINSIC_FILED] };
+    case 'closed':
+      return { $and: [...noOverrideEx, INTRINSIC_CLOSED] };
+    case 'awaiting_approval':
+      return {
+        $and: [
+          ...noOverrideEx,
+          ...notFiledOrClosed,
+          { $nor: [INTRINSIC_PORTAL_ISSUE, INTRINSIC_REQUESTED_FROM_CLIENT] },
+          INTRINSIC_AWAITING_APPROVAL,
+        ],
+      };
+    case 'under_preparation':
+      return {
+        $and: [
+          ...noOverrideEx,
+          {
+            $nor: [
+              INTRINSIC_FILED,
+              INTRINSIC_CLOSED,
+              INTRINSIC_PORTAL_ISSUE,
+              INTRINSIC_REQUESTED_FROM_CLIENT,
+              INTRINSIC_AWAITING_APPROVAL,
+            ],
+          },
+        ],
+      };
+    default:
+      return null;
+  }
+};
+
 const getClientStatusView = async (req, res) => {
   try {
     const firmId = req.user?.firmId;
     const { page = 1, limit = 20, clientId, status } = req.query;
+    const pageNum = Math.max(1, Number.parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
 
     const query = {
       firmId,
@@ -165,48 +261,78 @@ const getClientStatusView = async (req, res) => {
       query.clientId = new mongoose.Types.ObjectId(clientId);
     }
 
-    const skip = (Number(page) - 1) * Number(limit);
-    const cases = await Case.find(query)
-      .select('caseId caseNumber title status compliance_state pendingReason blockerType dueDate statutory_due_date obligation_period obligationPeriod checklist')
-      .sort({ dueDate: 1, createdAt: -1 })
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    // Query active exceptions for all cases retrieved
-    if (cases.length > 0) {
-      const caseInternalIds = cases.map((c) => c._id);
-      const activeExceptions = await DocketException.find({
+    // Translate client-safe status filter into MongoDB query before pagination
+    let preloadedExceptionsByCaseId = null;
+    if (status) {
+      const firmExceptions = await DocketException.find({
         firmId,
-        caseInternalId: { $in: caseInternalIds },
         status: { $in: ['open', 'monitoring'] },
+        exceptionType: { $in: ALL_CLIENT_PORTAL_EXCEPTION_TYPES },
       }).lean();
 
-      cases.forEach((c) => {
-        c.activeExceptions = activeExceptions.filter(
-          (ex) => String(ex.caseInternalId) === String(c._id)
-        );
+      const portalIssueIds = [];
+      const clientDelayIds = [];
+      preloadedExceptionsByCaseId = new Map();
+      firmExceptions.forEach((ex) => {
+        const caseKey = String(ex.caseInternalId);
+        if (!preloadedExceptionsByCaseId.has(caseKey)) {
+          preloadedExceptionsByCaseId.set(caseKey, []);
+        }
+        preloadedExceptionsByCaseId.get(caseKey).push(ex);
+        if (ex.exceptionType === 'portal_issue') {
+          portalIssueIds.push(ex.caseInternalId);
+        } else {
+          clientDelayIds.push(ex.caseInternalId);
+        }
       });
+
+      const statusFilter = buildClientStatusFilter({ status, portalIssueIds, clientDelayIds });
+      if (statusFilter) {
+        query.$and = [...(query.$and || []), statusFilter];
+      }
     }
 
-    const mappedViews = cases.map(transformToClientSafeView);
+    const cases = await Case.find(query)
+      .select('caseId caseNumber title status compliance_state pendingReason blockerType approval_stage dueDate statutory_due_date obligation_period obligationPeriod checklist')
+      .sort({ dueDate: 1, createdAt: -1 })
+      .skip(skip)
+      .limit(limitNum)
+      .lean();
 
-    // Apply optional client-safe status filter post-mapping
-    let finalData = mappedViews;
-    if (status) {
-      finalData = mappedViews.filter((item) => item.status === status);
+    const total = await Case.countDocuments(query);
+
+    // Hydrate active exceptions for retrieved page (reuse firm exceptions if already fetched)
+    if (cases.length > 0) {
+      if (preloadedExceptionsByCaseId) {
+        cases.forEach((c) => {
+          c.activeExceptions = preloadedExceptionsByCaseId.get(String(c._id)) || [];
+        });
+      } else {
+        const caseInternalIds = cases.map((c) => c._id);
+        const activeExceptions = await DocketException.find({
+          firmId,
+          caseInternalId: { $in: caseInternalIds },
+          status: { $in: ['open', 'monitoring'] },
+        }).lean();
+
+        cases.forEach((c) => {
+          c.activeExceptions = activeExceptions.filter(
+            (ex) => String(ex.caseInternalId) === String(c._id)
+          );
+        });
+      }
     }
 
-    const total = finalData.length;
+    const finalData = cases.map(transformToClientSafeView);
 
     return res.json({
       success: true,
       data: finalData,
       pagination: {
         total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit)) || 1,
+        page: pageNum,
+        limit: limitNum,
+        pages: Math.ceil(total / limitNum) || 1,
       },
     });
   } catch (error) {

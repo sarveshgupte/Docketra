@@ -341,6 +341,7 @@ async function testExceptionDashboardAndIsolation() {
 async function testClientPortalStatusOverride() {
   const originalFindClient = Client.find;
   const originalFindCase = Case.find;
+  const originalCountCase = Case.countDocuments;
   const originalFindException = DocketException.find;
 
   Client.find = () => ({
@@ -384,6 +385,7 @@ async function testClientPortalStatusOverride() {
       }),
     }),
   });
+  Case.countDocuments = async () => casesMock.length;
 
   DocketException.find = (query) => {
     // Mock active exceptions:
@@ -452,6 +454,7 @@ async function testClientPortalStatusOverride() {
   } finally {
     Client.find = originalFindClient;
     Case.find = originalFindCase;
+    Case.countDocuments = originalCountCase;
     DocketException.find = originalFindException;
   }
 }
