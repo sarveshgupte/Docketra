@@ -11,6 +11,7 @@ import { emitOnboardingProgressRefresh, shouldRefreshOnboardingProgress } from '
 import { createCorrelationId, emitDiagnosticEvent, shouldEmitWarning } from '../utils/workflowDiagnostics';
 import { safeConsole } from '../utils/safeConsole';
 import { generateSecureRandomString, generateUUID } from '../utils/crypto';
+import { hasIdempotencyKeyHeader, isNetworkRetryEligible } from '../utils/apiRetryPolicy';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -139,10 +140,11 @@ api.interceptors.request.use(
       }));
     }
     if (['post', 'put', 'patch', 'delete'].includes(method)) {
-      const hasIdempotencyKey = typeof config.headers?.has === 'function'
-        ? config.headers.has('Idempotency-Key') || config.headers.has('idempotency-key')
-        : Object.keys(config.headers || {}).some((headerName) => headerName.toLowerCase() === 'idempotency-key');
-      if (!hasIdempotencyKey) {
+      const hasKey = hasIdempotencyKeyHeader(config.headers);
+      if (config.metadata.callerIdempotent === undefined) {
+        config.metadata.callerIdempotent = hasKey;
+      }
+      if (!hasKey) {
         if (typeof config.headers?.set === 'function') {
           config.headers.set('Idempotency-Key', generateIdempotencyKey());
         } else {
@@ -279,33 +281,37 @@ api.interceptors.response.use(
     };
     const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    // Network errors (no response) - retry with bounded exponential backoff
+    // Network errors (no response) - retry only safe HTTP methods or explicitly idempotent requests
     if (!hasResponse) {
-      const retries = originalRequest?._networkRetryCount || 0;
-      if (retries < 2) {
-        const backoffMs = Math.min(INITIAL_BACKOFF_MS * 2 ** retries, MAX_BACKOFF_MS);
-        originalRequest._networkRetryCount = retries + 1;
-        await delay(backoffMs);
-        return api(originalRequest);
+      const retryAllowed = isNetworkRetryEligible(originalRequest);
+      if (retryAllowed) {
+        const retries = originalRequest?._networkRetryCount || 0;
+        if (retries < 2) {
+          const backoffMs = Math.min(INITIAL_BACKOFF_MS * 2 ** retries, MAX_BACKOFF_MS);
+          originalRequest._networkRetryCount = retries + 1;
+          await delay(backoffMs);
+          return api(originalRequest);
+        }
+
+        const currentBaseUrl = String(originalRequest?.baseURL || api.defaults.baseURL || '');
+        const hasTriedSameOriginFallback = Boolean(originalRequest?._sameOriginFallbackTried);
+        const canFallbackToSameOrigin = !hasTriedSameOriginFallback && currentBaseUrl !== SAME_ORIGIN_API_BASE_URL;
+        if (canFallbackToSameOrigin) {
+          originalRequest._sameOriginFallbackTried = true;
+          originalRequest.baseURL = SAME_ORIGIN_API_BASE_URL;
+          emitDiagnosticEvent('warn', 'api_network_fallback_same_origin', {
+            previousBaseUrl: currentBaseUrl,
+            fallbackBaseUrl: SAME_ORIGIN_API_BASE_URL,
+            workflow: originalRequest?.metadata?.workflow,
+            correlationId: originalRequest?.metadata?.correlationId,
+          });
+          return api(originalRequest);
+        }
       }
 
-      const currentBaseUrl = String(originalRequest?.baseURL || api.defaults.baseURL || '');
-      const hasTriedSameOriginFallback = Boolean(originalRequest?._sameOriginFallbackTried);
-      const canFallbackToSameOrigin = !hasTriedSameOriginFallback && currentBaseUrl !== SAME_ORIGIN_API_BASE_URL;
-      if (canFallbackToSameOrigin) {
-        originalRequest._sameOriginFallbackTried = true;
-        originalRequest._networkRetryCount = 0;
-        originalRequest.baseURL = SAME_ORIGIN_API_BASE_URL;
-        emitDiagnosticEvent('warn', 'api_network_fallback_same_origin', {
-          previousBaseUrl: currentBaseUrl,
-          fallbackBaseUrl: SAME_ORIGIN_API_BASE_URL,
-          workflow: originalRequest?.metadata?.workflow,
-          correlationId: originalRequest?.metadata?.correlationId,
-        });
-        return api(originalRequest);
-      }
-
-      const message = 'Network error. Please check your connection and retry.';
+      const message = retryAllowed
+        ? 'Network error. Please check your connection and retry.'
+        : 'Connection timed out before confirmation. Refresh to check if your change saved before trying again.';
       sessionStorage.setItem(SESSION_KEYS.GLOBAL_TOAST, JSON.stringify({
         message,
         type: 'danger'
