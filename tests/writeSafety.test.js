@@ -168,6 +168,22 @@ async function testDuplicateRejectedRegardlessOfBody() {
   assert.strictEqual(resB.statusCode, 409, 'Duplicate key should be rejected');
 }
 
+async function testDifferentUsersInSameFirmDoNotCollide() {
+  await resetIdempotencyCache();
+  const reqUser1 = buildRequest({ user: { _id: 'user-1' }, headers: { 'Idempotency-Key': 'shared-key' } });
+  const resUser1 = createMockRes();
+  await runMiddleware(idempotencyMiddleware, reqUser1, resUser1);
+  resUser1.json({ owner: 'user-1' });
+
+  const reqUser2 = buildRequest({ user: { _id: 'user-2' }, headers: { 'Idempotency-Key': 'shared-key' } });
+  const resUser2 = createMockRes();
+  await runMiddleware(idempotencyMiddleware, reqUser2, resUser2);
+
+  assert.strictEqual(resUser2.statusCode, 200, 'Another user with same key must not replay or 409');
+  assert.strictEqual(reqUser2.idempotency?.state, 'started');
+  assert.notStrictEqual(reqUser1.idempotency?.key, reqUser2.idempotency?.key);
+}
+
 async function testRetryWithinTtlIsRejected() {
   await resetIdempotencyCache();
   const req = buildRequest({ method: 'PATCH', originalUrl: '/api/clients/1', body: { name: 'X' }, headers: { 'Idempotency-Key': 'k3' } });
@@ -350,6 +366,7 @@ async function run() {
   try {
     await testRejectDuplicateRequest();
     await testDuplicateRejectedRegardlessOfBody();
+    await testDifferentUsersInSameFirmDoNotCollide();
     await testRetryWithinTtlIsRejected();
     await testCrossFirmGuard();
     await testInvalidStateGuard();

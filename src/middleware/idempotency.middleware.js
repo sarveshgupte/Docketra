@@ -177,31 +177,52 @@ const resolveFirmSlug = (req) => (
   || 'unknown-firm'
 );
 
+const resolveActorSegment = (req) => {
+  const userId = req.user?._id || req.user?.id || req.user?.xID || req.user?.email;
+  if (userId) {
+    return `user:${String(userId).trim()}`;
+  }
+  const ip = req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || 'anonymous';
+  return `ip:${String(ip).trim()}`;
+};
+
 const buildDistributedKey = (req, idempotencyKey) => {
+  const method = String(req.method || 'POST').toUpperCase();
   const route = resolveRouteSegment(req);
   const firmSlug = resolveFirmSlug(req);
-  return `idempotency:${route}:${firmSlug}:${String(idempotencyKey).trim()}`;
+  const actor = resolveActorSegment(req);
+  return `idempotency:${method}:${route}:${firmSlug}:${actor}:${String(idempotencyKey).trim()}`;
 };
 
 const replayResponse = (res, storedResponse) => {
   const statusCode = storedResponse?.statusCode || 200;
   const body = storedResponse?.body;
   res.setHeader('Idempotency-Replayed', 'true');
+  if (storedResponse?.isRaw) {
+    if (storedResponse.contentType) {
+      res.setHeader('Content-Type', storedResponse.contentType);
+    }
+    return res.status(statusCode).send(body);
+  }
   return res.status(statusCode).json(body);
 };
 
-const isJsonResponse = (res) => {
-  const contentType = res.getHeader?.('content-type') || res.getHeader?.('Content-Type') || '';
-  return String(contentType).toLowerCase().includes('application/json');
-};
+const getContentType = (res) => (
+  res.getHeader?.('content-type') || res.getHeader?.('Content-Type') || ''
+);
+
+const isJsonResponse = (res) => String(getContentType(res)).toLowerCase().includes('application/json');
 
 const patchResponseCapture = (req, res, key, store) => {
   let capturedBody;
+  let capturedIsRaw = false;
+  let capturedContentType = '';
   const originalJson = res.json.bind(res);
   const originalSend = res.send.bind(res);
 
   res.json = (body) => {
     capturedBody = body;
+    capturedIsRaw = false;
     return originalJson(body);
   };
 
@@ -209,8 +230,12 @@ const patchResponseCapture = (req, res, key, store) => {
     if (capturedBody === undefined && isJsonResponse(res)) {
       if (Buffer.isBuffer(body)) {
         capturedBody = body.toString('utf8');
+        capturedIsRaw = true;
+        capturedContentType = String(getContentType(res));
       } else {
         capturedBody = body;
+        capturedIsRaw = typeof body === 'string';
+        capturedContentType = capturedIsRaw ? String(getContentType(res)) : '';
       }
     }
     return originalSend(body);
@@ -219,7 +244,11 @@ const patchResponseCapture = (req, res, key, store) => {
   res.once('finish', () => {
     const response = capturedBody === undefined
       ? null
-      : { statusCode: res.statusCode, body: capturedBody };
+      : {
+          statusCode: res.statusCode,
+          body: capturedBody,
+          ...(capturedIsRaw ? { isRaw: true, contentType: capturedContentType } : {}),
+        };
     const completion = res.statusCode >= 500
       ? store.fail(key)
       : store.complete(key, response, IDEMPOTENCY_TTL_SECONDS);
@@ -241,6 +270,28 @@ const makeStoreUnavailableError = (error) => {
   return wrapped;
 };
 
+const executeWithStore = async ({ store, storeType, key, req, res, next }) => {
+  const result = await store.start(key, IDEMPOTENCY_TTL_SECONDS);
+  req.idempotency = {
+    key,
+    storeType,
+    state: result.status,
+  };
+
+  if (result.status === 'completed' && result.response) {
+    return replayResponse(res, result.response);
+  }
+  if (result.status !== 'started') {
+    return res.status(409).json({
+      error: 'duplicate_request',
+      message: 'This request is already being processed. Wait a moment and refresh if needed.',
+    });
+  }
+
+  patchResponseCapture(req, res, key, store);
+  return next();
+};
+
 const idempotencyMiddleware = async (req, res, next) => {
   if (!mutatingMethods.has(req.method)) {
     return next();
@@ -248,7 +299,10 @@ const idempotencyMiddleware = async (req, res, next) => {
 
   const idempotencyKey = resolveKey(req);
   if (!idempotencyKey) {
-    return res.status(400).json({ error: 'idempotency_key_required' });
+    return res.status(400).json({
+      error: 'idempotency_key_required',
+      message: 'Missing request idempotency key. Refresh the page and try again.',
+    });
   }
 
   const distributedKey = buildDistributedKey(req, idempotencyKey);
@@ -261,22 +315,14 @@ const idempotencyMiddleware = async (req, res, next) => {
   }
 
   try {
-    const result = await resolved.store.start(distributedKey, IDEMPOTENCY_TTL_SECONDS);
-    req.idempotency = {
-      key: distributedKey,
+    return await executeWithStore({
+      store: resolved.store,
       storeType: resolved.type,
-      state: result.status,
-    };
-
-    if (result.status === 'completed' && result.response) {
-      return replayResponse(res, result.response);
-    }
-    if (result.status !== 'started') {
-      return res.status(409).json({ error: 'duplicate_request' });
-    }
-
-    patchResponseCapture(req, res, distributedKey, resolved.store);
-    return next();
+      key: distributedKey,
+      req,
+      res,
+      next,
+    });
   } catch (error) {
     if (resolved.type === 'redis' && (isNonProduction() || isRedisFallbackAllowed())) {
       if (!idempotencyFallbackLogged) {
@@ -286,20 +332,14 @@ const idempotencyMiddleware = async (req, res, next) => {
         });
       }
       try {
-        const result = await memoryStore.start(distributedKey, IDEMPOTENCY_TTL_SECONDS);
-        req.idempotency = {
-          key: distributedKey,
+        return await executeWithStore({
+          store: memoryStore,
           storeType: 'memory',
-          state: result.status,
-        };
-        if (result.status === 'completed' && result.response) {
-          return replayResponse(res, result.response);
-        }
-        if (result.status !== 'started') {
-          return res.status(409).json({ error: 'duplicate_request' });
-        }
-        patchResponseCapture(req, res, distributedKey, memoryStore);
-        return next();
+          key: distributedKey,
+          req,
+          res,
+          next,
+        });
       } catch (fallbackError) {
         return next(makeStoreUnavailableError(fallbackError));
       }

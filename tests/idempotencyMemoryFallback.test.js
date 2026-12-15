@@ -117,6 +117,45 @@ async function testDevelopmentUnavailableRedisUsesMemoryFallback() {
   console.log('PASS unreachable local Redis does not block development idempotency');
 }
 
+async function testRawJsonStringSendDoesNotDoubleEncodeOnReplay() {
+  await resetModules();
+  process.env.NODE_ENV = 'development';
+  process.env.REDIS_URL = '';
+
+  const {
+    idempotencyMiddleware,
+    resetIdempotencyCache,
+  } = require('../src/middleware/idempotency.middleware');
+
+  await resetIdempotencyCache();
+
+  const app = express();
+  app.post('/api/raw-json', idempotencyMiddleware, (_req, res) => {
+    res.status(201).type('application/json').send(JSON.stringify({ ok: true, count: 2 }));
+  });
+
+  await request(app)
+    .post('/api/raw-json')
+    .set('Idempotency-Key', 'raw-json-key')
+    .expect(201)
+    .expect((res) => {
+      assert.deepStrictEqual(res.body, { ok: true, count: 2 });
+    });
+
+  await waitForFinishHandlers();
+
+  await request(app)
+    .post('/api/raw-json')
+    .set('Idempotency-Key', 'raw-json-key')
+    .expect(201)
+    .expect('Idempotency-Replayed', 'true')
+    .expect((res) => {
+      assert.deepStrictEqual(res.body, { ok: true, count: 2 });
+    });
+
+  console.log('PASS res.send(jsonString) replays as JSON object without double-encoding');
+}
+
 async function run() {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalRedisUrl = process.env.REDIS_URL;
@@ -124,6 +163,7 @@ async function run() {
     await testMemoryStoreExpiresEntries();
     await testDevelopmentMissingRedisUsesMemoryFallback();
     await testDevelopmentUnavailableRedisUsesMemoryFallback();
+    await testRawJsonStringSendDoesNotDoubleEncodeOnReplay();
     console.log('idempotencyMemoryFallback tests passed');
   } catch (error) {
     console.error('idempotencyMemoryFallback tests failed:', error);
