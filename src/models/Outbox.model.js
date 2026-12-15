@@ -4,7 +4,7 @@ const outboxSchema = new mongoose.Schema({
   type: {
     type: String,
     required: true,
-    enum: ['EMAIL', 'NOTIFICATION'],
+    enum: ['EMAIL'],
     index: true,
   },
   payload: {
@@ -35,6 +35,11 @@ const outboxSchema = new mongoose.Schema({
     default: Date.now,
     index: true,
   },
+  lockedAt: {
+    type: Date,
+    default: null,
+    index: true,
+  },
   processedAt: {
     type: Date,
     default: null,
@@ -49,5 +54,6 @@ const outboxSchema = new mongoose.Schema({
 });
 
 outboxSchema.index({ status: 1, nextAttemptAt: 1, createdAt: 1 });
+outboxSchema.index({ status: 1, lockedAt: 1, createdAt: 1 });
 
 module.exports = mongoose.model('Outbox', outboxSchema);

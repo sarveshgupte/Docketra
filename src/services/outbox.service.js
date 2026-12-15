@@ -3,6 +3,7 @@ const log = require('../utils/log');
 
 const MAX_ATTEMPTS = Number(process.env.OUTBOX_MAX_ATTEMPTS || 8);
 const BASE_BACKOFF_MS = Number(process.env.OUTBOX_BACKOFF_MS || 2000);
+const LOCK_TIMEOUT_MS = Number(process.env.OUTBOX_LOCK_TIMEOUT_MS || 5 * 60 * 1000);
 
 const buildBackoffDate = (attempts) => {
   const exponent = Math.max(0, attempts - 1);
@@ -18,6 +19,7 @@ const enqueueOutbox = async ({ type, payload, requestId = null, session = null }
       requestId,
       status: 'pending',
       attempts: 0,
+      lockedAt: null,
       nextAttemptAt: new Date(),
     },
   ], session ? { session } : undefined);
@@ -31,19 +33,66 @@ const enqueueOutbox = async ({ type, payload, requestId = null, session = null }
   return entry;
 };
 
-const claimNextPending = async () => Outbox.findOneAndUpdate(
-  {
-    status: 'pending',
-    nextAttemptAt: { $lte: new Date() },
-  },
-  {
-    $set: { status: 'processing' },
-  },
-  {
-    sort: { createdAt: 1 },
-    new: true,
-  },
-).lean();
+const reclaimStaleLocks = async (now = new Date()) => {
+  const staleBefore = new Date(now.getTime() - LOCK_TIMEOUT_MS);
+  const staleFilter = {
+    status: 'processing',
+    $or: [
+      { lockedAt: { $lte: staleBefore } },
+      { lockedAt: null },
+    ],
+  };
+
+  const exhaustedResult = await Outbox.updateMany(
+    { ...staleFilter, attempts: { $gte: MAX_ATTEMPTS - 1 } },
+    {
+      $set: {
+        status: 'failed',
+        lockedAt: null,
+        processedAt: now,
+        errorMessage: 'Worker lock expired after max delivery attempts',
+      },
+      $inc: { attempts: 1 },
+    },
+  );
+
+  const requeuedResult = await Outbox.updateMany(
+    { ...staleFilter, attempts: { $lt: MAX_ATTEMPTS - 1 } },
+    {
+      $set: {
+        status: 'pending',
+        lockedAt: null,
+        nextAttemptAt: now,
+        errorMessage: 'Reclaimed after stale worker lock timeout',
+      },
+      $inc: { attempts: 1 },
+    },
+  );
+
+  const recoveredCount = Number(requeuedResult?.modifiedCount || 0);
+  const failedCount = Number(exhaustedResult?.modifiedCount || 0);
+  if (recoveredCount > 0 || failedCount > 0) {
+    log.warn('OUTBOX_STALE_LOCKS_RECLAIMED', { recoveredCount, failedCount });
+  }
+  return { recoveredCount, failedCount };
+};
+
+const claimNextPending = async () => {
+  const now = new Date();
+  return Outbox.findOneAndUpdate(
+    {
+      status: 'pending',
+      nextAttemptAt: { $lte: now },
+    },
+    {
+      $set: { status: 'processing', lockedAt: now },
+    },
+    {
+      sort: { createdAt: 1 },
+      new: true,
+    },
+  ).lean();
+};
 
 const markProcessed = async (entryId) => {
   await Outbox.updateOne(
@@ -52,6 +101,7 @@ const markProcessed = async (entryId) => {
       $set: {
         status: 'processed',
         processedAt: new Date(),
+        lockedAt: null,
         errorMessage: null,
       },
     },
@@ -68,6 +118,7 @@ const markFailedAttempt = async (entry, error) => {
     {
       $set: {
         status: exceeded ? 'failed' : 'pending',
+        lockedAt: null,
         errorMessage: error?.message || String(error),
         processedAt: exceeded ? new Date() : null,
         nextAttemptAt,
@@ -89,7 +140,10 @@ const markFailedAttempt = async (entry, error) => {
 
 module.exports = {
   enqueueOutbox,
+  reclaimStaleLocks,
   claimNextPending,
   markProcessed,
   markFailedAttempt,
+  LOCK_TIMEOUT_MS,
+  MAX_ATTEMPTS,
 };
