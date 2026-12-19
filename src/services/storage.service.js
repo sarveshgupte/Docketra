@@ -4,6 +4,7 @@ const Firm = require('../models/Firm.model');
 const { StorageProviderFactory } = require('./storage/StorageProviderFactory');
 const { decrypt } = require('./storage/services/TokenEncryption.service');
 const { googleDriveService } = require('./googleDrive.service');
+const log = require('../utils/log');
 
 class StorageService {
   /**
@@ -40,21 +41,42 @@ class StorageService {
       if (activeConfig?.rootFolderId) {
         rootFolderId = activeConfig.rootFolderId;
       }
-    } catch (_err) {}
+    } catch (err) {
+      log.warn('[STORAGE] Failed to load active StorageConfiguration rootFolderId', {
+        firmId: String(firmId),
+        caseId: String(caseId),
+        code: err?.code || null,
+        message: err?.message,
+      });
+    }
 
     const firm = await Firm.findById(firmId).select('name storageConfig').lean();
     if (!rootFolderId && firm?.storageConfig?.credentials) {
       try {
         const storageCredentials = JSON.parse(decrypt(firm.storageConfig.credentials));
         rootFolderId = storageCredentials?.rootFolderId || null;
-      } catch (_err) {}
+      } catch (err) {
+        log.warn('[STORAGE] Failed to decrypt firm storageConfig credentials for rootFolderId', {
+          firmId: String(firmId),
+          caseId: String(caseId),
+          code: err?.code || null,
+          message: err?.message,
+        });
+      }
     }
 
     if (!rootFolderId && typeof googleDriveService?.getClient === 'function') {
       try {
         const context = await googleDriveService.getClient(firmId);
         rootFolderId = context?.rootFolderId || null;
-      } catch (_err) {}
+      } catch (err) {
+        log.warn('[STORAGE] Failed to resolve Google Drive rootFolderId from client context', {
+          firmId: String(firmId),
+          caseId: String(caseId),
+          code: err?.code || null,
+          message: err?.message,
+        });
+      }
     }
 
     const firmName = (firm?.name || `Firm-${firmId}`).trim();
