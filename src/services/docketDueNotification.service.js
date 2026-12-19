@@ -29,46 +29,15 @@ function isOverdue(dueDate, now) {
   return new Date(dueDate).getTime() <= now.getTime();
 }
 
-async function hasExistingDueNotification({ firmId, userId, docketId, type, dueDateKey }) {
-  const existing = await Notification.findOne({
-    firmId,
-    userId,
-    docketId,
-    type,
-    'metadata.dueDateKey': dueDateKey,
-  }).select('_id').lean();
-  return Boolean(existing);
-}
-
-async function resolveRecipientsForDocket(docket) {
-  if (docket.assignedToXID) {
-    return [String(docket.assignedToXID).toUpperCase().trim()];
-  }
-
-  if (!docket.workbasketId) return [];
-
-  const workbasket = await Team.findOne({ _id: docket.workbasketId, firmId: docket.firmId, isActive: true })
-    .select('_id')
-    .lean();
-  if (!workbasket) return [];
-
-  const workbasketId = String(docket.workbasketId);
-  const users = await User.find({
-    firmId: docket.firmId,
-    status: { $ne: 'deleted' },
-    isActive: true,
-    $or: [
-      { teamIds: workbasketId },
-      { teamId: workbasketId },
-    ],
-  }).select('xID').lean();
-
-  return users.map((u) => String(u.xID || '').toUpperCase().trim()).filter(Boolean);
-}
+const makeNotificationKey = ({ firmId, userId, docketId, type, dueDateKey }) => (
+  `${String(firmId)}|${String(userId)}|${String(docketId)}|${type}|${dueDateKey}`
+);
 
 async function processDocketDueNotifications({ now = new Date() } = {}) {
+  const dueSoonCutoff = new Date(now.getTime() + (DUE_SOON_WINDOW_HOURS * 60 * 60 * 1000));
   const docketQuery = Case.find({
-    dueDate: { $exists: true, $ne: null },
+    dueDate: { $exists: true, $ne: null, $lte: dueSoonCutoff },
+    status: { $nin: [...TERMINAL_STATUSES] },
     isDeleted: { $ne: true },
     isArchived: { $ne: true },
   });
@@ -76,8 +45,12 @@ async function processDocketDueNotifications({ now = new Date() } = {}) {
     ? await docketQuery.select('caseId firmId dueDate status assignedToXID workbasketId').lean()
     : await docketQuery;
 
-  let created = 0;
   let scanned = 0;
+  let created = 0;
+
+  const actionable = [];
+  const workbasketFirmIds = new Set();
+  const workbasketIds = new Map();
 
   for (const docket of dockets) {
     scanned += 1;
@@ -87,41 +60,147 @@ async function processDocketDueNotifications({ now = new Date() } = {}) {
     const dueDateKey = toDueDateKey(docket.dueDate);
     if (!dueDateKey) continue;
 
-    const recipients = await resolveRecipientsForDocket(docket);
-    if (!recipients.length) continue;
-
     const type = isOverdue(docket.dueDate, now)
       ? NotificationTypes.DOCKET_OVERDUE
       : (isDueSoon(docket.dueDate, now) ? NotificationTypes.DOCKET_DUE_SOON : null);
     if (!type) continue;
 
-    for (const userId of recipients) {
-      try {
-        const exists = await hasExistingDueNotification({
-          firmId: docket.firmId,
-          userId,
-          docketId: docket.caseId,
-          type,
-          dueDateKey,
-        });
-        if (exists) continue;
+    actionable.push({ docket, dueDateKey, type });
 
-        const createdNotification = await createNotification({
-          firmId: docket.firmId,
-          recipientXID: userId,
-          type,
-          docketId: docket.caseId,
-          metadata: { dueDate: docket.dueDate, dueDateKey },
-          title: type === NotificationTypes.DOCKET_DUE_SOON ? 'Docket due soon' : 'Docket overdue',
-          message: type === NotificationTypes.DOCKET_DUE_SOON
-            ? `Docket ${docket.caseId} is due soon.`
-            : `Docket ${docket.caseId} is overdue.`,
-          group: false,
-        });
-        if (createdNotification) created += 1;
-      } catch (error) {
-        log.warn('DOCKET_DUE_NOTIFICATION_CREATE_FAILED', { docketId: docket.caseId, userId, error: error?.message });
+    if (!docket.assignedToXID && docket.workbasketId) {
+      workbasketFirmIds.add(docket.firmId);
+      workbasketIds.set(String(docket.workbasketId), docket.workbasketId);
+    }
+  }
+
+  // Batch-load active workbaskets and their active firm-scoped members (2 queries total).
+  const workbasketUsersMap = new Map();
+  if (workbasketIds.size > 0) {
+    const firmIdList = [...workbasketFirmIds];
+    const wbIdStrings = [...workbasketIds.keys()];
+    const wbIdValues = [...workbasketIds.values()];
+
+    const activeTeams = await Team.find({
+      _id: { $in: wbIdValues },
+      firmId: { $in: firmIdList },
+      isActive: true,
+    }).select('_id firmId').lean();
+
+    const activeTeamKeys = new Set(activeTeams.map((t) => `${String(t.firmId)}|${String(t._id)}`));
+    const users = await User.find({
+      firmId: { $in: firmIdList },
+      status: { $ne: 'deleted' },
+      isActive: true,
+      $or: [
+        { teamIds: { $in: wbIdStrings } },
+        { teamId: { $in: wbIdStrings } },
+      ],
+    }).select('firmId xID teamIds teamId').lean();
+
+    const wbIdSet = new Set(wbIdStrings);
+    for (const user of users) {
+      const xid = String(user.xID || '').toUpperCase().trim();
+      if (!xid) continue;
+
+      const userFirmId = String(user.firmId);
+      const userTeams = new Set();
+      if (Array.isArray(user.teamIds)) {
+        for (const tid of user.teamIds) {
+          const idStr = String(tid);
+          if (wbIdSet.has(idStr)) userTeams.add(idStr);
+        }
       }
+      if (user.teamId !== undefined && user.teamId !== null) {
+        const idStr = String(user.teamId);
+        if (wbIdSet.has(idStr)) userTeams.add(idStr);
+      }
+
+      for (const wbId of userTeams) {
+        const key = `${userFirmId}|${wbId}`;
+        if (!activeTeamKeys.has(key)) continue;
+        if (!workbasketUsersMap.has(key)) workbasketUsersMap.set(key, new Set());
+        workbasketUsersMap.get(key).add(xid);
+      }
+    }
+  }
+
+  // Resolve recipient candidates per docket.
+  const candidates = [];
+  const pendingFirmIds = new Set();
+  const pendingDocketIds = new Set();
+  const pendingDueDateKeys = new Set();
+
+  for (const { docket, dueDateKey, type } of actionable) {
+    let recipients = [];
+    if (docket.assignedToXID) {
+      const xid = String(docket.assignedToXID).toUpperCase().trim();
+      if (xid) recipients = [xid];
+    } else if (docket.workbasketId) {
+      const members = workbasketUsersMap.get(`${String(docket.firmId)}|${String(docket.workbasketId)}`);
+      if (members) recipients = [...members];
+    }
+    if (!recipients.length) continue;
+
+    pendingFirmIds.add(docket.firmId);
+    pendingDocketIds.add(docket.caseId);
+    pendingDueDateKeys.add(dueDateKey);
+
+    for (const userId of recipients) {
+      candidates.push({ docket, userId, type, dueDateKey });
+    }
+  }
+
+  if (!candidates.length) {
+    return { scanned, created: 0 };
+  }
+
+  // Batch-load existing due notifications (1 query total).
+  const existingNotifications = await Notification.find({
+    firmId: { $in: [...pendingFirmIds] },
+    docketId: { $in: [...pendingDocketIds] },
+    type: { $in: [NotificationTypes.DOCKET_OVERDUE, NotificationTypes.DOCKET_DUE_SOON] },
+    'metadata.dueDateKey': { $in: [...pendingDueDateKeys] },
+  }).select('firmId userId docketId type metadata.dueDateKey').lean();
+
+  const existingKeys = new Set(
+    existingNotifications.map((n) => makeNotificationKey({
+      firmId: n.firmId,
+      userId: n.userId,
+      docketId: n.docketId,
+      type: n.type,
+      dueDateKey: n.metadata?.dueDateKey,
+    }))
+  );
+
+  for (const { docket, userId, type, dueDateKey } of candidates) {
+    const key = makeNotificationKey({
+      firmId: docket.firmId,
+      userId,
+      docketId: docket.caseId,
+      type,
+      dueDateKey,
+    });
+    if (existingKeys.has(key)) continue;
+
+    try {
+      const createdNotification = await createNotification({
+        firmId: docket.firmId,
+        recipientXID: userId,
+        type,
+        docketId: docket.caseId,
+        metadata: { dueDate: docket.dueDate, dueDateKey },
+        title: type === NotificationTypes.DOCKET_DUE_SOON ? 'Docket due soon' : 'Docket overdue',
+        message: type === NotificationTypes.DOCKET_DUE_SOON
+          ? `Docket ${docket.caseId} is due soon.`
+          : `Docket ${docket.caseId} is overdue.`,
+        group: false,
+      });
+      if (createdNotification) {
+        created += 1;
+        existingKeys.add(key);
+      }
+    } catch (error) {
+      log.warn('DOCKET_DUE_NOTIFICATION_CREATE_FAILED', { docketId: docket.caseId, userId, error: error?.message });
     }
   }
 
