@@ -3,6 +3,7 @@ Allow: /
 Disallow: /dashboard
 Disallow: /app
 Disallow: /login
+Disallow: /find-workspace
 Disallow: /admin
 Disallow: /superadmin
 Disallow: /api

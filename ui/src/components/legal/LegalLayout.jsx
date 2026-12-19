@@ -19,6 +19,7 @@ export const LegalLayout = ({
   children,
   kicker = 'DocketsHQ policy hub',
   highlights = [],
+  seoTitle,
 }) => {
   const [activeId, setActiveId] = useState('');
   const observerRef = useRef(null);
@@ -52,7 +53,7 @@ export const LegalLayout = ({
     <article className="min-h-screen bg-slate-50/40 text-slate-900">
       <SeoHead
         canonicalPath={location.pathname}
-        title={`${title} | DocketsHQ`}
+        title={seoTitle || (title.includes('DocketsHQ') ? title : `${title} | DocketsHQ`)}
         description={description}
       />
       <PageContainer className="relative py-8 md:py-12" ref={containerRef}>

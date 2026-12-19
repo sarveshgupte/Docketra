@@ -116,7 +116,7 @@ export const PricingPage = () => {
       <SeoHead
         canonicalPath="/pricing"
         title="Plans, Capacity & Pilot Access | DocketsHQ"
-        description="Transparent plan capacities and feature tiers for Indian CA, CS, and compliance firms. Onboard into our 26-firm 1-year unlimited pilot — commercial pricing coming soon."
+        description="Plan capacities for Indian CA, CS, and legal firms. Join the 26-firm 1-year unlimited free pilot — commercial tier pricing coming soon."
       />
 
       {/* Header Section */}

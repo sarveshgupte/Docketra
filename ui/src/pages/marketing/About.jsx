@@ -13,6 +13,7 @@ const SECTIONS = [
 export const AboutPage = () => (
   <LegalLayout
     title="About DocketsHQ"
+    seoTitle="About DocketsHQ — Practice OS for Indian Firms"
     description="DocketsHQ is a connected SaaS operating system for getting clients, managing them, and executing work."
     sections={SECTIONS}
   >

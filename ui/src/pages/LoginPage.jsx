@@ -128,6 +128,7 @@ export const LoginPage = () => {
       <SeoHead
         title="Sign In • DocketsHQ"
         description="Secure access for platform oversight, firm setup, and operational controls."
+        noIndex
       />
       <div className="find-workspace-page__shell">
         <section className="find-workspace-page__context" aria-label="Superadmin login context">

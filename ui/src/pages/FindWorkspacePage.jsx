@@ -66,6 +66,7 @@ export const FindWorkspacePage = () => {
       <SeoHead
         title="Find Workspace • DocketsHQ"
         description="Enter your xID and route to your firm's secure workspace."
+        noIndex
       />
       <div className="find-workspace-page__shell">
         <section className="find-workspace-page__context" aria-label="Find workspace">

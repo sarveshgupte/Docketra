@@ -89,7 +89,7 @@ export const CharteredAccountantsSolutionPage = () => {
     <div className="w-full bg-white text-slate-900 antialiased selection:bg-amber-500/25 font-sans">
       <SeoHead
         canonicalPath="/solutions/chartered-accountants"
-        title="Practice Management Software for Chartered Accountants | DocketsHQ"
+        title="CA Practice Management Software | DocketsHQ"
         description="Operating engine for high-velocity CA firms: tax filings, statutory audits, client dossiers, and automated task assignments. Claim 1 year free."
         jsonLd={FAQ_SCHEMA}
       />

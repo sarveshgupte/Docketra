@@ -887,7 +887,7 @@ export const LandingPageContent = () => {
       <SeoHead
         canonicalPath="/"
         title="DocketsHQ — The Company Brain for Indian Professional Firms"
-        description="Streamline client dockets, MCA deadlines, and team tasks with The Company Brain. Purpose-built for Indian CS, CA, and legal firms. 100% Google Drive BYOS. Start your free pilot."
+        description="Manage client dockets, MCA deadlines, and team tasks with Google Drive BYOS. Built for Indian CS, CA, and legal firms. Start your 1-year free pilot."
       />
       <PublicMarketingHeader />
       <HeroSection onOpenTour={() => setIsTourOpen(true)} />

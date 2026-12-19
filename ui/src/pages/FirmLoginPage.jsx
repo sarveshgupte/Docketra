@@ -521,6 +521,7 @@ export const FirmLoginPage = () => {
       <SeoHead
         title={`${firmData.name || 'Firm'} • Sign In • DocketsHQ`}
         description={`Secure sign-in for ${firmData.name || 'your firm'} workspace on DocketsHQ.`}
+        noIndex
       />
 
       {/* Top Navbar Header */}

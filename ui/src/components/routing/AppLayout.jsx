@@ -45,7 +45,7 @@ export const AppLayout = ({ children }) => {
               </a>
             </div>
             <p className="mt-6 text-xs text-gray-500">
-              © 2026 Docketra
+              © 2026 DocketsHQ
             </p>
           </Container>
         </section>

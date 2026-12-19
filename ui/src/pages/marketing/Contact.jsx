@@ -52,6 +52,7 @@ export const ContactPage = () => {
   return (
     <LegalLayout
       title="Contact"
+      seoTitle="Contact & Early Access | DocketsHQ"
       description="Request early access, ask a security question, or tell us what your firm needs from a Company Brain + Work Execution OS."
       sections={SECTIONS}
       kicker="Talk to DocketsHQ"

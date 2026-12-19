@@ -411,7 +411,7 @@ export default function Signup() {
     return (
       <SignupShell mode="success">
           <SeoHead
-            title="Create Workspace | DocketsHQ"
+            title="Start Free 1-Year Pilot | Create DocketsHQ Workspace"
             description="Create your firm's DocketsHQ workspace in 2 minutes. Free 1-year pilot for 26 founding firms, no credit card required."
             canonicalPath="/signup"
           />
@@ -501,7 +501,7 @@ export default function Signup() {
   return (
     <SignupShell>
         <SeoHead
-          title="Create Workspace | DocketsHQ"
+          title="Start Free 1-Year Pilot | Create DocketsHQ Workspace"
           description="Create your firm's DocketsHQ workspace in 2 minutes. Free 1-year pilot for 26 founding firms, no credit card required."
           canonicalPath="/signup"
         />

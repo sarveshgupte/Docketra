@@ -2,8 +2,26 @@ import { useEffect } from 'react';
 
 const DEFAULT_ORIGIN = 'https://docketshq.com';
 const DEFAULT_TITLE = 'DocketsHQ — The Company Brain for Indian Professional Firms';
-const DEFAULT_DESC = 'Streamline client dockets, MCA deadlines, and team tasks with The Company Brain. Purpose-built for Indian CS, CA, and legal firms. Start your free pilot.';
+const DEFAULT_DESC = 'Manage client dockets, MCA deadlines, and team tasks in one workspace built for Indian CS, CA, and legal firms. Start your 1-year free pilot.';
 const DEFAULT_IMAGE = 'https://docketshq.com/og-image.png';
+
+const buildBreadcrumbSchema = (pathname, pageTitle) => {
+  const cleanPath = String(pathname || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  if (cleanPath === '/') return null;
+  const segments = cleanPath.split('/').filter(Boolean);
+  const label = String(pageTitle || segments[segments.length - 1]).split(/[|—•]/)[0].trim();
+  const items = [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: `${DEFAULT_ORIGIN}/` },
+  ];
+  let current = '';
+  segments.forEach((segment, index) => {
+    current += `/${segment}`;
+    const isLast = index === segments.length - 1;
+    const name = isLast ? label : segment.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    items.push({ '@type': 'ListItem', position: index + 2, name, item: `${DEFAULT_ORIGIN}${current}` });
+  });
+  return { '@type': 'BreadcrumbList', itemListElement: items };
+};
 
 const setMetaTag = (attrName, attrValue, content) => {
   if (typeof document === 'undefined' || !content) return;
@@ -55,6 +73,8 @@ export const SeoHead = ({
     setMetaTag('property', 'og:description', description);
     setMetaTag('property', 'og:url', resolvedCanonical);
     setMetaTag('property', 'og:image', ogImage);
+    setMetaTag('property', 'og:image:alt', title);
+    setMetaTag('property', 'og:locale', 'en_IN');
     setMetaTag('property', 'og:type', ogType);
 
     setMetaTag('name', 'twitter:card', 'summary_large_image');
@@ -68,15 +88,26 @@ export const SeoHead = ({
       setMetaTag('name', 'robots', 'index, follow');
     }
 
+    const breadcrumb = !noIndex ? buildBreadcrumbSchema(canonicalPath, title) : null;
+    let payload = null;
+    if (jsonLd && breadcrumb) {
+      const { '@context': _ctx, ...routeSchema } = jsonLd;
+      payload = { '@context': 'https://schema.org', '@graph': [routeSchema, breadcrumb] };
+    } else if (jsonLd) {
+      payload = jsonLd;
+    } else if (breadcrumb) {
+      payload = { '@context': 'https://schema.org', ...breadcrumb };
+    }
+
     let scriptTag = document.getElementById('route-jsonld');
-    if (jsonLd) {
+    if (payload) {
       if (!scriptTag) {
         scriptTag = document.createElement('script');
         scriptTag.id = 'route-jsonld';
         scriptTag.type = 'application/ld+json';
         document.head.appendChild(scriptTag);
       }
-      scriptTag.textContent = JSON.stringify(jsonLd);
+      scriptTag.textContent = JSON.stringify(payload);
     } else if (scriptTag) {
       scriptTag.remove();
     }

@@ -1,0 +1,27 @@
+# DocketsHQ
+
+> The Company Brain for Indian professional firms — purpose-built practice and docket management for Company Secretaries (CS), Chartered Accountants (CA), and corporate legal teams.
+
+DocketsHQ combines CMS, CRM, client document intake, MCA/ROC and tax compliance calendars, maker-checker QC review workflows, and immutable audit trails inside one workspace. Firms keep 100% file custody in their own Google Drive using Google's restricted `drive.file` OAuth scope (BYOS).
+
+## Current Offer
+- **26-Firm Founding Pilot:** INR 0 for 12 consecutive months (unlimited team seats, unlimited active clients, unlimited dockets).
+- Paid tier pricing is coming soon (finalized at the 20-firm pilot milestone). See [pricing.md](https://docketshq.com/pricing.md) for planned Starter, Growth, and Pro tier limits.
+
+## Key Pages
+- [Home](https://docketshq.com/): Platform overview and live worklist concepts
+- [Features](https://docketshq.com/features): Core platform capabilities and access controls
+- [Pricing & Pilot Access](https://docketshq.com/pricing): Founding pilot terms and planned tier capacities
+- [Machine-Readable Pricing](https://docketshq.com/pricing.md): Structured pricing and tier limits
+- [For Company Secretaries (CS)](https://docketshq.com/solutions/company-secretaries): MCA V3 filings, DSC tracking, SS-1/SS-2 governance
+- [For Chartered Accountants (CA)](https://docketshq.com/solutions/chartered-accountants): Tax filings, Form 3CD, GSTR-9C, statutory audits, SQC-1 trail
+- [For Corporate Legal Teams](https://docketshq.com/solutions/corporate-legal-teams): In-house legal intake, contract dockets, subsidiary compliance
+- [DocketsHQ vs Excel & WhatsApp](https://docketshq.com/compare/docketshq-vs-excel-whatsapp): Comparison for Indian compliance firms
+- [Security & BYOS Overview](https://docketshq.com/security): Google Drive `drive.file` isolation, folder tamper guard, RBAC
+- [About](https://docketshq.com/about): Who DocketsHQ serves and product model
+- [Contact](https://docketshq.com/contact): Early access and security inquiries (`sarveshgupte@gmail.com`)
+- [Create Workspace](https://docketshq.com/signup): Free pilot onboarding
+
+## Contact
+- Website: https://docketshq.com
+- Email: sarveshgupte@gmail.com

@@ -148,7 +148,7 @@ export const DocketsHQVsExcelWhatsAppPage = () => {
     <div className="w-full bg-white text-slate-900 antialiased selection:bg-amber-500/25 font-sans">
       <SeoHead
         canonicalPath="/compare/docketshq-vs-excel-whatsapp"
-        title="DocketsHQ vs Excel & WhatsApp | 1-Year Free Pilot for Indian Compliance Firms"
+        title="DocketsHQ vs Excel & WhatsApp for Compliance Firms"
         description="Outgrow spreadsheet chaos and lost WhatsApp files. Switch to DocketsHQ in minutes with built-in Excel/CSV importers and claim a 1-year free pilot."
         jsonLd={FAQ_SCHEMA}
       />

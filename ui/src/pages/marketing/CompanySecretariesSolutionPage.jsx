@@ -89,7 +89,7 @@ export const CompanySecretariesSolutionPage = () => {
     <div className="w-full bg-white text-slate-900 antialiased selection:bg-amber-500/25 font-sans">
       <SeoHead
         canonicalPath="/solutions/company-secretaries"
-        title="Practice Management Software for Company Secretaries | DocketsHQ"
+        title="Software for Company Secretaries (CS) | DocketsHQ"
         description="Purpose-built secretarial practice management: MCA V3 filings, ₹100/day late fee shield, DSC tracking, SS-1/SS-2 governance, and BYOS Google Drive storage."
         jsonLd={FAQ_SCHEMA}
       />

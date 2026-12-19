@@ -88,7 +88,7 @@ export const CorporateLegalTeamsSolutionPage = () => {
   return (
     <div className="w-full bg-white text-slate-900 antialiased selection:bg-amber-500/25 font-sans">
       <SeoHead
-        title="Legal Operations & Matter Management for In-House Teams | DocketsHQ"
+        title="In-House Legal Matter Management | DocketsHQ"
         description="Streamline in-house legal intake, contract dockets, and subsidiary compliance. Purpose-built for Indian corporate legal departments with a 1-year free pilot."
         canonicalPath="/solutions/corporate-legal-teams"
         jsonLd={FAQ_SCHEMA}
