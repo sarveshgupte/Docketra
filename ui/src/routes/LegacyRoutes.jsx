@@ -25,6 +25,7 @@ const LEGACY_SLUG_BLOCKLIST = new Set([
   'set-password',
   'superadmin',
   'terms',
+  'tools',
 ]);
 const FIRM_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DEFAULT_FIRM_SUFFIX = '/dashboard';

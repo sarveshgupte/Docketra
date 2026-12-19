@@ -20,6 +20,7 @@ const PUBLIC_ROUTES = [
   '/solutions/chartered-accountants',
   '/solutions/corporate-legal-teams',
   '/compare/docketshq-vs-excel-whatsapp',
+  '/tools/mca-late-fee-calculator',
   '/about',
   '/contact',
   '/security',

@@ -18,6 +18,7 @@ import {
   MarketingCompanySecretariesPage,
   MarketingCorporateLegalTeamsPage,
   MarketingCharteredAccountantsPage,
+  MarketingMcaCalculatorPage,
   MarketingPrivacyPage,
   MarketingSecurityPage,
   MarketingAcceptableUsePage,
@@ -71,6 +72,8 @@ export const PublicRoutes = () => (
       <Route element={<RouteSuspenseOutlet />}>
         <Route path="/features" element={<MarketingFeaturesPage />} />
         <Route path="/pricing" element={<MarketingPricingPage />} />
+        <Route path="/tools" element={<Navigate to="/tools/mca-late-fee-calculator" replace />} />
+        <Route path="/tools/mca-late-fee-calculator" element={<MarketingMcaCalculatorPage />} />
         <Route path="/terms" element={<MarketingTermsPage />} />
         <Route path="/privacy" element={<MarketingPrivacyPage />} />
         <Route path="/security" element={<MarketingSecurityPage />} />

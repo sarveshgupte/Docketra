@@ -68,6 +68,7 @@ export const ROUTES = {
   SOLUTIONS_CHARTERED_ACCOUNTANTS: '/solutions/chartered-accountants',
   PRICING: '/pricing',
   FEATURES: '/features',
+  TOOLS_MCA_LATE_FEE_CALCULATOR: '/tools/mca-late-fee-calculator',
 };
 
 export const hasValidFirmSlug = (firmSlug) => Boolean(firmSlug && !String(firmSlug).includes('undefined'));

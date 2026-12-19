@@ -117,6 +117,11 @@ const RELATED_LINKS = [
     title: 'Pilot Access & Plan Limits',
     desc: '26-firm 1-year unlimited pilot terms.',
   },
+  {
+    to: '/tools/mca-late-fee-calculator',
+    title: 'Free MCA Late-Fee Calculator',
+    desc: 'Estimate AOC-4, MGT-7, event-based, and DIR-3 KYC fees.',
+  },
 ];
 
 export const FeaturesPage = () => (

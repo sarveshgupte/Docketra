@@ -17,6 +17,7 @@ DocketsHQ combines CMS, CRM, client document intake, MCA/ROC and tax compliance 
 - [For Chartered Accountants (CA)](https://docketshq.com/solutions/chartered-accountants): Tax filings, Form 3CD, GSTR-9C, statutory audits, SQC-1 trail
 - [For Corporate Legal Teams](https://docketshq.com/solutions/corporate-legal-teams): In-house legal intake, contract dockets, subsidiary compliance
 - [DocketsHQ vs Excel & WhatsApp](https://docketshq.com/compare/docketshq-vs-excel-whatsapp): Comparison for Indian compliance firms
+- [MCA / ROC Late-Fee Calculator](https://docketshq.com/tools/mca-late-fee-calculator): Free estimator for AOC-4, MGT-7, event-based e-forms, and DIR-3 KYC penalties
 - [Security & BYOS Overview](https://docketshq.com/security): Google Drive `drive.file` isolation, folder tamper guard, RBAC
 - [About](https://docketshq.com/about): Who DocketsHQ serves and product model
 - [Contact](https://docketshq.com/contact): Early access and security inquiries (`sarveshgupte@gmail.com`)
