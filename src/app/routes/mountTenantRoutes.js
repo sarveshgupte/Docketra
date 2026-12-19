@@ -92,7 +92,6 @@ const mountTenantRoutes = (app, deps) => {
   app.use('/api/firm', ...tenantScopedApiAccess, writeGuardChain, firmStorageRoutes);
   app.use('/api/files', authLimiter, ...tenantScopedApiAccess, writeGuardChain, filesRoutes);
   app.use('/api/tenant', authLimiter, ...tenantScopedApiAccess, writeGuardChain, tenantRoutes);
-  app.use('/api/docket-storage', authLimiter, ...tenantScopedApiAccess, writeGuardChain, docketFileStorageRoutes);
   app.use('/api/notifications', ...tenantScopedApiAccess, writeGuardChain, notificationsRoutes);
   app.use('/api/teams', ...tenantScopedApiAccess, writeGuardChain, teamRoutes);
   app.use('/api/bulk-upload', ...adminTenantScopedApiAccess, writeGuardChain, adminAuditTrail('admin'), bulkUploadRoutes);
@@ -119,7 +118,7 @@ const mountTenantRoutes = (app, deps) => {
   );
   app.use('/api/compliance/mca', ...tenantScopedApiAccess, writeGuardChain, mcaComplianceRoutes);
   app.use('/api', ...tenantScopedApiAccess, writeGuardChain, docketSessionRoutes);
-  app.use('/api', authLimiter, ...tenantScopedApiAccess, writeGuardChain, docketFileStorageRoutes);
+  app.use('/api', ...tenantScopedApiAccess, writeGuardChain, docketFileStorageRoutes);
 };
 
 module.exports = { mountTenantRoutes };

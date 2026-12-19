@@ -35,6 +35,10 @@ const mockMiddles = {
   '../middleware/authorization.middleware': {
     requireCaseAccess: () => (req, res, next) => next(),
   },
+  '../middleware/rateLimiters': {
+    attachmentLimiter: (req, res, next) => next(),
+    fileUploadLimiter: (req, res, next) => next(),
+  },
   '../controllers/docketFileStorage.controller': {
     uploadDocketFile: (req, res) => res.status(201).json({ success: true }),
     listDocketAttachments: (req, res) => res.json({ success: true }),
