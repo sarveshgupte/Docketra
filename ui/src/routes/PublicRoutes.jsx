@@ -21,6 +21,7 @@ import {
   MarketingMcaCalculatorPage,
   MarketingComplianceCalendarToolPage,
   MarketingClientTrackerCleanerPage,
+  MarketingEodDigestPreviewPage,
   MarketingPrivacyPage,
   MarketingSecurityPage,
   MarketingAcceptableUsePage,
@@ -72,6 +73,7 @@ export const PublicRoutes = () => (
       <Route path="/tools/client-tracker-cleaner" element={<MarketingClientTrackerCleanerPage />} />
       <Route path="/tools/mca-late-fee-calculator" element={<MarketingMcaCalculatorPage />} />
       <Route path="/tools/compliance-calendar" element={<MarketingComplianceCalendarToolPage />} />
+      <Route path="/tools/eod-digest-preview" element={<MarketingEodDigestPreviewPage />} />
     </Route>
 
     <Route element={<MarketingLayout />}>

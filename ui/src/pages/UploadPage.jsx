@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { ShieldCheck } from 'lucide-react';
 import { API_BASE_URL } from '../utils/constants';
 import { generateUUID } from '../utils/crypto';
 
@@ -473,6 +474,36 @@ export const UploadPage = () => {
             ) : null}
           </form>
         ) : null}
+
+        <footer
+          style={{
+            marginTop: '24px',
+            paddingTop: '14px',
+            borderTop: '1px solid #e2e8f0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+            fontSize: '12px',
+            lineHeight: 1.4,
+            color: '#475569',
+            textAlign: 'center',
+          }}
+        >
+          <ShieldCheck style={{ width: '14px', height: '14px', color: '#047857', flexShrink: 0 }} aria-hidden="true" />
+          <span>
+            Zero-cloud Google Drive intake · Powered by{' '}
+            <a
+              href="https://docketshq.com/?ref=drop-link"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="DocketsHQ (opens in a new tab)"
+              style={{ color: '#0f172a', fontWeight: 600, textDecoration: 'underline', textUnderlineOffset: '2px' }}
+            >
+              DocketsHQ
+            </a>
+          </span>
+        </footer>
       </main>
     </div>
   );

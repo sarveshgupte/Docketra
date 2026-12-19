@@ -808,6 +808,9 @@ export const MarketingFooter = () => (
           <Link to="/tools/compliance-calendar" className="hover:text-amber-400 transition-colors whitespace-nowrap">
             Compliance Calendar FY 2026–27
           </Link>
+          <Link to="/tools/eod-digest-preview" className="hover:text-amber-400 transition-colors whitespace-nowrap">
+            EOD Digest Preview
+          </Link>
         </nav>
       </div>
 

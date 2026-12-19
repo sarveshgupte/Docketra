@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { CalendarDays, Calculator, FileSpreadsheet, ShieldCheck } from 'lucide-react';
+import { CalendarDays, Calculator, FileSpreadsheet, MessageSquareText, ShieldCheck } from 'lucide-react';
 import PublicMarketingHeader from './PublicMarketingHeader';
 import { MarketingFooter } from '../landing/LandingPageContent';
 import Container from '../layout/Container';
@@ -23,6 +23,12 @@ const FREE_TOOLS = [
     label: 'FY 2026–27 Calendar',
     meta: 'ROC, GST, TDS & .ics',
     Icon: CalendarDays,
+  },
+  {
+    to: '/tools/eod-digest-preview',
+    label: 'EOD Digest Preview',
+    meta: 'Sample 7 PM WhatsApp',
+    Icon: MessageSquareText,
   },
 ];
 

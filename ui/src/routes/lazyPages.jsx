@@ -139,6 +139,7 @@ const marketingCaImporter = () => import('../pages/marketing/CharteredAccountant
 const marketingMcaCalculatorImporter = () => import('../pages/marketing/McaLateFeeCalculatorPage');
 const marketingComplianceCalendarToolImporter = () => import('../pages/marketing/ComplianceCalendarToolPage');
 const marketingClientTrackerCleanerImporter = () => import('../pages/marketing/ClientTrackerCleanerPage');
+const marketingEodDigestPreviewImporter = () => import('../pages/marketing/EodDigestPreviewPage');
 
 export const MarketingHomePage = lazyPage(marketingHomeImporter, 'HomePage');
 export const MarketingFeaturesPage = lazyPage(marketingFeaturesImporter, 'FeaturesPage');
@@ -157,6 +158,7 @@ export const MarketingCharteredAccountantsPage = lazyPage(marketingCaImporter, '
 export const MarketingMcaCalculatorPage = lazyPage(marketingMcaCalculatorImporter, 'McaLateFeeCalculatorPage');
 export const MarketingComplianceCalendarToolPage = lazyPage(marketingComplianceCalendarToolImporter, 'ComplianceCalendarToolPage');
 export const MarketingClientTrackerCleanerPage = lazyPage(marketingClientTrackerCleanerImporter, 'ClientTrackerCleanerPage');
+export const MarketingEodDigestPreviewPage = lazyPage(marketingEodDigestPreviewImporter, 'EodDigestPreviewPage');
 
 const ROUTE_PRELOAD_MAP = {
   '/': [marketingHomeImporter, 'HomePage'],
@@ -177,6 +179,7 @@ const ROUTE_PRELOAD_MAP = {
   '/tools/mca-late-fee-calculator': [marketingMcaCalculatorImporter, 'McaLateFeeCalculatorPage'],
   '/tools/compliance-calendar': [marketingComplianceCalendarToolImporter, 'ComplianceCalendarToolPage'],
   '/tools/client-tracker-cleaner': [marketingClientTrackerCleanerImporter, 'ClientTrackerCleanerPage'],
+  '/tools/eod-digest-preview': [marketingEodDigestPreviewImporter, 'EodDigestPreviewPage'],
 };
 
 export const preloadMatchingRoute = async (pathname = (typeof window !== 'undefined' ? window.location.pathname : '/')) => {

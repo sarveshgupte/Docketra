@@ -20,6 +20,7 @@ DocketsHQ combines CMS, CRM, client document intake, MCA/ROC and tax compliance 
 - [Client Tracker Cleaner & Health Check](https://docketshq.com/tools/client-tracker-cleaner): Zero-upload browser tool to audit messy CS/CA Excel & CSV client trackers, catch GSTIN-PAN mismatches, duplicates, and export a DocketsHQ-ready CSV
 - [MCA / ROC Late-Fee Checker](https://docketshq.com/tools/mca-late-fee-calculator): Free batch & combo estimator for AOC-4 + MGT-7, event-based e-forms, and DIR-3 KYC penalties
 - [FY 2026-27 Statutory Compliance Calendar](https://docketshq.com/tools/compliance-calendar): Filterable ROC, GST, TDS, and Income Tax due dates with .ics calendar export
+- [WhatsApp EOD Digest Preview](https://docketshq.com/tools/eod-digest-preview): Interactive sample of DocketsHQ's 7 PM IST WhatsApp manager digest for CS, CA, and legal firms
 - [Security & BYOS Overview](https://docketshq.com/security): Google Drive `drive.file` isolation, folder tamper guard, RBAC
 - [About](https://docketshq.com/about): Who DocketsHQ serves and product model
 - [Contact](https://docketshq.com/contact): Early access and security inquiries (`sarveshgupte@gmail.com`)

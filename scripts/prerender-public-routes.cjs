@@ -23,6 +23,7 @@ const PUBLIC_ROUTES = [
   '/tools/client-tracker-cleaner',
   '/tools/mca-late-fee-calculator',
   '/tools/compliance-calendar',
+  '/tools/eod-digest-preview',
   '/about',
   '/contact',
   '/security',

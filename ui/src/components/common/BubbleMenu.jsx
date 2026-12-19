@@ -248,6 +248,16 @@ export default function BubbleMenu({
                     <p className="text-[10px] text-slate-500 mt-0.5">ROC, GST, TDS &amp; Tax (.ics)</p>
                   </div>
                 </Link>
+                <Link
+                  to="/tools/eod-digest-preview"
+                  className="flex items-center gap-2 rounded-xs px-2 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+                >
+                  <span className="h-1.5 w-1.5 rounded-xs bg-slate-500 shrink-0" />
+                  <div>
+                    <p className="font-bold leading-none text-slate-900">EOD Digest Preview</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Sample 7 PM WhatsApp brief</p>
+                  </div>
+                </Link>
               </div>
             </div>
           </div>
@@ -444,6 +454,17 @@ export default function BubbleMenu({
                   <div>
                     <p className="font-bold leading-none text-slate-900">FY 2026–27 Compliance Calendar</p>
                     <p className="text-[10px] text-slate-500 mt-0.5">ROC, GST, TDS &amp; Tax (.ics)</p>
+                  </div>
+                </Link>
+                <Link
+                  to="/tools/eod-digest-preview"
+                  className="flex items-center gap-2 rounded-xs px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+                  onClick={handleClose}
+                >
+                  <span className="h-1.5 w-1.5 rounded-xs bg-slate-500 shrink-0" />
+                  <div>
+                    <p className="font-bold leading-none text-slate-900">EOD Digest Preview</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Sample 7 PM WhatsApp brief</p>
                   </div>
                 </Link>
               </div>
