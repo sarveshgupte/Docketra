@@ -14,7 +14,7 @@ const workerIntervalSchedulersEnabled = isEnabled(
 const workerModules = [
   { name: 'STORAGE_WORKER', path: '../workers/storage.worker' },
   { name: 'STORAGE_INTEGRITY_WORKER', path: '../workers/storageIntegrity.worker' },
-  { name: 'TENANT_CASE_METRICS_WORKER', path: '../workers/tenantCaseMetrics.worker' },
+  { name: 'TENANT_CASE_METRICS_WORKER', path: '../workers/tenantCaseMetrics.worker', startExplicitly: true },
   { name: 'EMAIL_WORKER', path: '../workers/email.worker' },
   { name: 'AUDIT_WORKER', path: '../workers/audit.worker' },
   { name: 'NOTIFICATION_WORKER', path: '../workers/notification.worker' },
@@ -29,12 +29,15 @@ const workerModules = [
   { name: 'PRECEDENT_INDEX_WORKER', path: '../workers/precedentIndex.worker' },
 ];
 
-const startWorkerModule = ({ name, path }) => {
+const startWorkerModule = ({ name, path, startExplicitly = false }) => {
   try {
     const workerModule = require(path);
     if (!workerModule || workerModule.worker === null) {
       log.info(`${name}_DISABLED`);
       return;
+    }
+    if (startExplicitly && typeof workerModule.startWorker === 'function') {
+      workerModule.startWorker();
     }
     log.info(`${name}_STARTED`);
   } catch (err) {
