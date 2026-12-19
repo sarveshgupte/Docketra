@@ -30,7 +30,7 @@ module.exports = {
     body: z.object({
       orderId: nonEmptyString,
       utr: z.string().trim().optional(),
-      amount: z.coerce.number().optional(),
+      amount: z.coerce.number().positive(),
     }).passthrough(),
   },
 };

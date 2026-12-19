@@ -89,7 +89,16 @@ const subscriptionOrderSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-// Prevent duplicate UTR assignments across completed orders
-subscriptionOrderSchema.index({ utr: 1, status: 1 });
+// Prevent duplicate UTR claims across pending-verification and completed orders
+subscriptionOrderSchema.index(
+  { utr: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['VERIFYING', 'COMPLETED'] },
+      utr: { $type: 'string' },
+    },
+  }
+);
 
 module.exports = mongoose.model('SubscriptionOrder', subscriptionOrderSchema);

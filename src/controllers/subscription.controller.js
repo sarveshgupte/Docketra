@@ -114,6 +114,17 @@ const getInvoice = async (req, res, next) => {
 
 const webhook = async (req, res, next) => {
   try {
+    const signatureHeader = req.headers['x-webhook-signature'] || req.headers['x-hub-signature-256'];
+    const isSignatureValid = subscriptionService.verifyWebhookSignature({
+      rawBody: req.rawBody || req.body,
+      signatureHeader,
+    });
+
+    if (!isSignatureValid) {
+      log.warn('[SUBSCRIPTION_WEBHOOK_SIGNATURE_INVALID]');
+      return res.status(401).json({ success: false, message: 'Unauthorized: Invalid signature' });
+    }
+
     const { orderId, utr, amount } = req.body;
     if (!orderId) {
       return res.status(400).json({ success: false, message: 'orderId is required' });

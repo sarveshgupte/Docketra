@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const assert = require('assert');
+const crypto = require('crypto');
 const { SUBSCRIPTION_PLANS, PAYMENT_GATEWAY_CONFIG } = require('../src/constants/subscriptionPlans');
 
 console.log('Running subscriptionPayment.pure.test.js...');
@@ -69,20 +70,64 @@ Module._load = function (request, parent, isMain) {
       },
       findOne: (query) => {
         let result = null;
-        if (query.utr && query.status === 'COMPLETED') {
+        if (query.utr && query.status) {
+          const allowedStatuses = Array.isArray(query.status?.$in)
+            ? query.status.$in
+            : [query.status];
           for (const ord of mockOrders.values()) {
-            if (ord.utr === query.utr && ord.status === 'COMPLETED' && ord.orderId !== query.orderId?.$ne) {
+            if (
+              ord.utr === query.utr
+              && allowedStatuses.includes(ord.status)
+              && ord.orderId !== query.orderId?.$ne
+            ) {
               result = ord;
               break;
             }
           }
         } else {
-          result = mockOrders.get(query.orderId) || null;
+          const candidate = mockOrders.get(query.orderId) || null;
+          if (candidate && (!query.firmId || String(candidate.firmId) === String(query.firmId))) {
+            result = candidate;
+          }
         }
         return {
           lean: async () => result,
           then: (resolve, reject) => Promise.resolve(result).then(resolve, reject),
         };
+      },
+      findOneAndUpdate: async (filter, update) => {
+        const candidate = mockOrders.get(filter.orderId);
+        if (!candidate) return null;
+        if (filter.firmId && String(candidate.firmId) !== String(filter.firmId)) return null;
+        if (filter.status) {
+          const allowedStatuses = Array.isArray(filter.status?.$in)
+            ? filter.status.$in
+            : [filter.status];
+          if (!allowedStatuses.includes(candidate.status)) return null;
+        }
+        const nextSet = update?.$set || {};
+        if (nextSet.utr && ['VERIFYING', 'COMPLETED'].includes(nextSet.status)) {
+          for (const ord of mockOrders.values()) {
+            if (
+              ord.orderId !== candidate.orderId
+              && ord.utr === nextSet.utr
+              && ['VERIFYING', 'COMPLETED'].includes(ord.status)
+            ) {
+              const dupErr = new Error('Duplicate key');
+              dupErr.code = 11000;
+              throw dupErr;
+            }
+          }
+        }
+        Object.entries(nextSet).forEach(([key, val]) => {
+          if (key.startsWith('metadata.')) {
+            candidate.metadata = candidate.metadata || {};
+            candidate.metadata[key.slice('metadata.'.length)] = val;
+          } else {
+            candidate[key] = val;
+          }
+        });
+        return candidate;
       },
       find: () => ({
         sort: () => ({
@@ -136,20 +181,42 @@ const subscriptionService = require('../src/services/subscriptionPayment.service
     /Invalid UTR format/
   );
 
-  // Test E: Valid 12-digit UTR activates Starter plan & 5 seats
-  const activation = await subscriptionService.verifyUtrAndActivate({
+  // Test D2: Cross-firm order lookup/UTR submission is rejected
+  await assert.rejects(
+    async () => {
+      await subscriptionService.verifyUtrAndActivate({
+        orderId: order.orderId,
+        firmId: '507f1f77bcf86cd799439999',
+        utr: '428819283741',
+      });
+    },
+    /Order not found/
+  );
+
+  // Test E: Valid 12-digit UTR records VERIFYING without self-activating the plan
+  const submission = await subscriptionService.verifyUtrAndActivate({
     orderId: order.orderId,
     firmId: mockFirm._id,
     utr: '428819283741',
   });
 
-  assert.strictEqual(activation.success, true);
-  assert.strictEqual(activation.order.status, 'COMPLETED');
-  assert.strictEqual(mockFirm.plan, 'starter');
-  assert.strictEqual(mockFirm.maxUsers, 5);
-  assert.strictEqual(mockFirm.subscriptionStatus, 'active');
+  assert.strictEqual(submission.success, true);
+  assert.strictEqual(submission.activated, false);
+  assert.strictEqual(submission.order.status, 'VERIFYING');
+  assert.strictEqual(mockFirm.plan, 'pilot', 'UTR submission must NOT self-activate paid plan');
+  assert.strictEqual(mockFirm.maxUsers, 2);
 
-  // Test F: Duplicate UTR on another order is rejected
+  // Test E2: Re-submitting the same UTR on the same order is idempotent
+  const resubmission = await subscriptionService.verifyUtrAndActivate({
+    orderId: order.orderId,
+    firmId: mockFirm._id,
+    utr: '428819283741',
+  });
+  assert.strictEqual(resubmission.success, true);
+  assert.strictEqual(resubmission.activated, false);
+  assert.strictEqual(resubmission.order.status, 'VERIFYING');
+
+  // Test F: Duplicate UTR on another order is rejected while VERIFYING
   const order2 = await subscriptionService.createSubscriptionOrder({
     firmId: mockFirm._id,
     userId: '507f1f77bcf86cd799439022',
@@ -162,11 +229,88 @@ const subscriptionService = require('../src/services/subscriptionPayment.service
       await subscriptionService.verifyUtrAndActivate({
         orderId: order2.orderId,
         firmId: mockFirm._id,
-        utr: '428819283741', // already used
+        utr: '428819283741', // already claimed by order1
       });
     },
     /already been claimed/
   );
+
+  // Test F2: Webhook signature verification fails closed and accepts exact HMAC-SHA256
+  const webhookSecret = 'test-subscription-webhook-secret';
+  const rawPayload = Buffer.from(JSON.stringify({ orderId: order.orderId, amount: 12990, utr: '428819283741' }));
+  const validSig = 'sha256=' + crypto.createHmac('sha256', webhookSecret).update(rawPayload).digest('hex');
+  assert.strictEqual(subscriptionService.verifyWebhookSignature({ rawBody: rawPayload, signatureHeader: validSig, secret: webhookSecret }), true);
+  assert.strictEqual(subscriptionService.verifyWebhookSignature({ rawBody: rawPayload, signatureHeader: undefined, secret: webhookSecret }), false);
+  assert.strictEqual(subscriptionService.verifyWebhookSignature({ rawBody: rawPayload, signatureHeader: 'sha256=' + '0'.repeat(64), secret: webhookSecret }), false);
+  assert.strictEqual(subscriptionService.verifyWebhookSignature({ rawBody: rawPayload, signatureHeader: validSig, secret: '' }), false);
+
+  // Test F3: Webhook rejects missing, zero, and underpaid amount
+  for (const badAmount of [undefined, 0, 12989, 50000]) {
+    await assert.rejects(
+      async () => {
+        await subscriptionService.handleGatewayWebhook({
+          orderId: order.orderId,
+          utr: '428819283741',
+          amount: badAmount,
+        });
+      },
+      /Payment amount mismatch/
+    );
+  }
+  assert.strictEqual(mockFirm.plan, 'pilot');
+
+  // Test F4: Valid signed webhook payload with exact amount activates Starter plan & 5 seats
+  const webhookResult = await subscriptionService.handleGatewayWebhook({
+    orderId: order.orderId,
+    utr: '428819283741',
+    amount: 12990,
+  });
+  assert.strictEqual(webhookResult.success, true);
+  assert.strictEqual(webhookResult.status, 'COMPLETED');
+  assert.strictEqual(mockFirm.plan, 'starter');
+  assert.strictEqual(mockFirm.maxUsers, 5);
+  assert.strictEqual(mockFirm.subscriptionStatus, 'active');
+
+  // Test F5: Duplicate webhook call is idempotent
+  const duplicateWebhook = await subscriptionService.handleGatewayWebhook({
+    orderId: order.orderId,
+    utr: '428819283741',
+    amount: 12990,
+  });
+  assert.strictEqual(duplicateWebhook.success, true);
+  assert.strictEqual(duplicateWebhook.message, 'Already processed');
+
+  // Test F6: If firm.save() fails during webhook, order status rolls back
+  const originalSave = mockFirm.save;
+  mockFirm.save = async () => { throw new Error('DB write error'); };
+  await assert.rejects(
+    async () => {
+      await subscriptionService.handleGatewayWebhook({
+        orderId: order2.orderId,
+        amount: 21990,
+      });
+    },
+    /DB write error/
+  );
+  mockFirm.save = originalSave;
+  assert.strictEqual(mockOrders.get(order2.orderId).status, 'PENDING');
+  assert.strictEqual(mockOrders.get(order2.orderId).utr, null);
+
+  // Test F7: Controller rejects unsigned webhook with 401
+  const prevSecret = process.env.SUBSCRIPTION_WEBHOOK_SECRET;
+  process.env.SUBSCRIPTION_WEBHOOK_SECRET = webhookSecret;
+  const { webhook: webhookHandler } = require('../src/controllers/subscription.controller');
+  let statusCode = null;
+  let jsonBody = null;
+  const mockRes = {
+    status: (code) => { statusCode = code; return mockRes; },
+    json: (body) => { jsonBody = body; return mockRes; },
+  };
+  await webhookHandler({ headers: {}, rawBody: rawPayload, body: { orderId: order2.orderId, amount: 21990 } }, mockRes);
+  assert.strictEqual(statusCode, 401);
+  assert.strictEqual(jsonBody.success, false);
+  if (prevSecret === undefined) delete process.env.SUBSCRIPTION_WEBHOOK_SECRET;
+  else process.env.SUBSCRIPTION_WEBHOOK_SECRET = prevSecret;
 
   // Test G: Generate subscription invoice for completed order
   const invoice = await subscriptionService.generateSubscriptionInvoice({

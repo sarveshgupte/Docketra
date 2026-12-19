@@ -106,7 +106,17 @@ const mountTenantRoutes = (app, deps) => {
   app.use('/api/client-portal', ...tenantScopedApiAccess, writeGuardChain, clientPortalRoutes);
   app.use('/api/docket-exceptions', ...tenantScopedApiAccess, writeGuardChain, docketExceptionRoutes);
   app.use('/api/docket-efforts', ...tenantScopedApiAccess, writeGuardChain, docketEffortRoutes);
-  app.use('/api/subscriptions', ...tenantScopedApiAccess, writeGuardChain, subscriptionRoutes);
+  const skipSubscriptionWebhook = (middleware) => (req, res, next) => {
+    if (req.method === 'POST' && req.path === '/webhook') {
+      return next();
+    }
+    return middleware(req, res, next);
+  };
+  app.use(
+    '/api/subscriptions',
+    ...[...tenantScopedApiAccess, writeGuardChain].map(skipSubscriptionWebhook),
+    subscriptionRoutes
+  );
   app.use('/api/compliance/mca', ...tenantScopedApiAccess, writeGuardChain, mcaComplianceRoutes);
   app.use('/api', ...tenantScopedApiAccess, writeGuardChain, docketSessionRoutes);
   app.use('/api', authLimiter, ...tenantScopedApiAccess, writeGuardChain, docketFileStorageRoutes);

@@ -194,14 +194,38 @@ const getOrderStatus = async ({ orderId, firmId }) => {
   };
 };
 
+const normalizeUtr = (utr) => String(utr || '').trim().toUpperCase();
+
 /**
- * Verify payment via customer 12-digit UTR submission and activate subscription.
+ * Verify HMAC-SHA256 webhook signature (fail-closed) using constant-time comparison.
+ */
+const verifyWebhookSignature = ({ rawBody, signatureHeader, secret }) => {
+  const webhookSecret = secret || process.env.SUBSCRIPTION_WEBHOOK_SECRET;
+  if (!webhookSecret) {
+    log.warn('[SUBSCRIPTION_WEBHOOK_SIGNATURE_FAILED_NO_SECRET]');
+    return false;
+  }
+  if (!signatureHeader || typeof signatureHeader !== 'string' || !signatureHeader.startsWith('sha256=')) {
+    return false;
+  }
+  const providedHex = signatureHeader.slice(7).trim();
+  if (!/^[a-fA-F0-9]{64}$/.test(providedHex)) {
+    return false;
+  }
+  const bodyBuffer = Buffer.isBuffer(rawBody)
+    ? rawBody
+    : Buffer.from(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody ?? {}), 'utf8');
+  const expectedHex = crypto.createHmac('sha256', webhookSecret).update(bodyBuffer).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(providedHex, 'hex'), Buffer.from(expectedHex, 'hex'));
+};
+
+/**
+ * Record a customer-submitted UTR for verification without self-activating paid plans.
  */
 const verifyUtrAndActivate = async ({ orderId, firmId, utr, userId }) => {
-  const cleanedUtr = String(utr || '').trim().toUpperCase();
+  const cleanedUtr = normalizeUtr(utr);
 
-  // Basic validation: Indian UPI reference numbers / UTR are typically 12 alphanumeric characters
-  if (!cleanedUtr || cleanedUtr.length < 8 || cleanedUtr.length > 24) {
+  if (!/^[A-Z0-9]{8,24}$/.test(cleanedUtr)) {
     throw new Error('Invalid UTR format. Please enter the valid 12-digit UPI reference number shown in your UPI app.');
   }
 
@@ -213,6 +237,7 @@ const verifyUtrAndActivate = async ({ orderId, firmId, utr, userId }) => {
   if (order.status === 'COMPLETED') {
     return {
       success: true,
+      activated: true,
       message: 'Order has already been confirmed and completed.',
       order: {
         orderId: order.orderId,
@@ -223,19 +248,12 @@ const verifyUtrAndActivate = async ({ orderId, firmId, utr, userId }) => {
     };
   }
 
-  if (order.status === 'EXPIRED') {
+  if (order.status === 'EXPIRED' || (order.status === 'PENDING' && order.expiresAt && new Date() > order.expiresAt)) {
+    if (order.status === 'PENDING') {
+      order.status = 'EXPIRED';
+      await order.save();
+    }
     throw new Error('This payment session has expired. Please initiate a new order.');
-  }
-
-  // Prevent duplicate UTR usage across any completed orders
-  const existingWithUtr = await SubscriptionOrder.findOne({
-    utr: cleanedUtr,
-    status: 'COMPLETED',
-    orderId: { $ne: orderId },
-  });
-
-  if (existingWithUtr) {
-    throw new Error('This UTR reference has already been claimed for another order.');
   }
 
   const planConfig = SUBSCRIPTION_PLANS[order.plan];
@@ -243,56 +261,84 @@ const verifyUtrAndActivate = async ({ orderId, firmId, utr, userId }) => {
     throw new Error(`Plan configuration not found for: ${order.plan}`);
   }
 
-  // Upgrade firm plan & capacity
-  const firm = await Firm.findById(firmId);
-  if (!firm) {
-    throw new Error('Firm not found');
+  if (order.status === 'VERIFYING' && order.utr === cleanedUtr) {
+    return {
+      success: true,
+      activated: false,
+      message: 'UTR is already submitted and awaiting payment confirmation.',
+      order: {
+        orderId: order.orderId,
+        status: order.status,
+        plan: order.plan,
+        planName: planConfig.name,
+        utr: order.utr,
+        amount: order.amount,
+      },
+    };
   }
 
-  firm.plan = order.plan;
-  firm.maxUsers = planConfig.maxUsers || firm.maxUsers;
-  firm.subscriptionStatus = 'active';
-  firm.billingStatus = 'active';
-  await firm.save();
+  const existingWithUtr = await SubscriptionOrder.findOne({
+    utr: cleanedUtr,
+    status: { $in: ['VERIFYING', 'COMPLETED'] },
+    orderId: { $ne: orderId },
+  });
 
-  // Complete order
-  order.status = 'COMPLETED';
-  order.utr = cleanedUtr;
-  order.paidAt = new Date();
-  order.verifiedVia = 'UTR_SUBMISSION';
-  if (userId) order.metadata.verifiedByUserId = String(userId);
-  await order.save();
+  if (existingWithUtr) {
+    throw new Error('This UTR reference has already been claimed for another order.');
+  }
 
-  log.info('[SUBSCRIPTION_UPGRADED]', {
+  const updateFields = {
+    status: 'VERIFYING',
+    utr: cleanedUtr,
+    verifiedVia: 'UTR_SUBMISSION',
+    'metadata.utrSubmittedAt': new Date(),
+  };
+  if (userId) {
+    updateFields['metadata.utrSubmittedByUserId'] = String(userId);
+  }
+
+  let updatedOrder;
+  try {
+    updatedOrder = await SubscriptionOrder.findOneAndUpdate(
+      { orderId, firmId, status: { $in: ['PENDING', 'VERIFYING'] } },
+      { $set: updateFields },
+      { new: true }
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      throw new Error('This UTR reference has already been claimed for another order.');
+    }
+    throw err;
+  }
+
+  if (!updatedOrder) {
+    throw new Error('Order cannot be updated in its current state.');
+  }
+
+  log.info('[SUBSCRIPTION_UTR_SUBMITTED]', {
     firmId: String(firmId),
-    orderId: order.orderId,
-    newPlan: order.plan,
-    newMaxUsers: firm.maxUsers,
+    orderId: updatedOrder.orderId,
+    plan: updatedOrder.plan,
     utr: cleanedUtr,
   });
 
   return {
     success: true,
-    message: `Plan upgraded successfully to ${planConfig.name}! You now have up to ${firm.maxUsers} team seats.`,
+    activated: false,
+    message: `UTR submitted for ${planConfig.name}. Your plan will activate once payment is confirmed.`,
     order: {
-      orderId: order.orderId,
-      status: order.status,
-      plan: order.plan,
+      orderId: updatedOrder.orderId,
+      status: updatedOrder.status,
+      plan: updatedOrder.plan,
       planName: planConfig.name,
-      utr: order.utr,
-      amount: order.amount,
-      paidAt: order.paidAt,
-    },
-    firm: {
-      plan: firm.plan,
-      maxUsers: firm.maxUsers,
-      subscriptionStatus: firm.subscriptionStatus,
+      utr: updatedOrder.utr,
+      amount: updatedOrder.amount,
     },
   };
 };
 
 /**
- * Automated Webhook handler (for YouPI-PG / Banking Observer mesh).
+ * Automated Webhook handler (for signed YouPI-PG / Banking Observer callbacks).
  */
 const handleGatewayWebhook = async ({ orderId, utr, amount }) => {
   const order = await SubscriptionOrder.findOne({ orderId });
@@ -304,35 +350,89 @@ const handleGatewayWebhook = async ({ orderId, utr, amount }) => {
     return { success: true, message: 'Already processed' };
   }
 
-  if (amount && Number(amount) < Number(order.amount)) {
+  if (order.status === 'FAILED') {
+    throw new Error(`Order ${orderId} is marked failed and cannot be activated by webhook`);
+  }
+
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount !== Number(order.amount)) {
     throw new Error(`Payment amount mismatch: expected ${order.amount}, received ${amount}`);
   }
 
   const planConfig = SUBSCRIPTION_PLANS[order.plan];
-  const firm = await Firm.findById(order.firmId);
+  if (!planConfig) {
+    throw new Error(`Plan configuration not found for: ${order.plan}`);
+  }
+
+  const cleanedUtr = utr ? normalizeUtr(utr) : null;
+  if (cleanedUtr && !/^[A-Z0-9]{8,24}$/.test(cleanedUtr)) {
+    throw new Error('Invalid UTR format in webhook payload');
+  }
+
+  const previousStatus = order.status;
+  const previousUtr = order.utr || null;
+  const previousVerifiedVia = order.verifiedVia || null;
+  const nextUtr = cleanedUtr || previousUtr || null;
+
+  let claimedOrder;
+  try {
+    claimedOrder = await SubscriptionOrder.findOneAndUpdate(
+      { orderId, status: { $in: ['PENDING', 'VERIFYING'] } },
+      {
+        $set: {
+          status: 'COMPLETED',
+          utr: nextUtr,
+          paidAt: new Date(),
+          verifiedVia: 'YOUPI_WEBHOOK',
+        },
+      },
+      { new: true }
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      throw new Error('This UTR reference has already been claimed for another order.');
+    }
+    throw err;
+  }
+
+  if (!claimedOrder) {
+    const latest = await SubscriptionOrder.findOne({ orderId }).lean();
+    if (latest?.status === 'COMPLETED') {
+      return { success: true, message: 'Already processed' };
+    }
+    throw new Error(`Order ${orderId} cannot be completed from status ${latest?.status || 'unknown'}`);
+  }
+
+  const firm = await Firm.findById(claimedOrder.firmId);
   if (!firm) {
+    await SubscriptionOrder.findOneAndUpdate(
+      { orderId },
+      { $set: { status: previousStatus, utr: previousUtr, paidAt: null, verifiedVia: previousVerifiedVia } }
+    );
     throw new Error('Firm not found for order');
   }
 
-  firm.plan = order.plan;
-  firm.maxUsers = planConfig.maxUsers || firm.maxUsers;
-  firm.subscriptionStatus = 'active';
-  firm.billingStatus = 'active';
-  await firm.save();
-
-  order.status = 'COMPLETED';
-  order.utr = utr || order.utr || 'WEBHOOK_VERIFIED';
-  order.paidAt = new Date();
-  order.verifiedVia = 'YOUPI_WEBHOOK';
-  await order.save();
+  try {
+    firm.plan = claimedOrder.plan;
+    firm.maxUsers = planConfig.maxUsers || firm.maxUsers;
+    firm.subscriptionStatus = 'active';
+    firm.billingStatus = 'active';
+    await firm.save();
+  } catch (err) {
+    await SubscriptionOrder.findOneAndUpdate(
+      { orderId },
+      { $set: { status: previousStatus, utr: previousUtr, paidAt: null, verifiedVia: previousVerifiedVia } }
+    );
+    throw err;
+  }
 
   log.info('[SUBSCRIPTION_WEBHOOK_ACTIVATED]', {
-    orderId: order.orderId,
+    orderId: claimedOrder.orderId,
     firmId: String(firm._id),
-    plan: order.plan,
+    plan: claimedOrder.plan,
   });
 
-  return { success: true, orderId: order.orderId, status: order.status };
+  return { success: true, orderId: claimedOrder.orderId, status: claimedOrder.status };
 };
 
 /**
@@ -404,6 +504,7 @@ module.exports = {
   createSubscriptionOrder,
   getOrderStatus,
   verifyUtrAndActivate,
+  verifyWebhookSignature,
   handleGatewayWebhook,
   generateSubscriptionInvoice,
 };

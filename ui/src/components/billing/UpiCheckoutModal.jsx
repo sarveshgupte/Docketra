@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { generateUpiQrSvg } from '../../utils/qrCodeGenerator';
@@ -16,7 +16,13 @@ export const UpiCheckoutModal = ({
   const [copiedVpa, setCopiedVpa] = useState(false);
   const [copiedAmount, setCopiedAmount] = useState(false);
   const [orderStatus, setOrderStatus] = useState(order?.status || 'PENDING');
+  const [submittedUtr, setSubmittedUtr] = useState(order?.utr || '');
   const [completedData, setCompletedData] = useState(null);
+  const onSuccessRef = useRef(onSuccess);
+
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
 
   // Generate crisp Vector SVG QR code from the order's UPI intent URI
   const qrSvg = useMemo(() => {
@@ -28,6 +34,7 @@ export const UpiCheckoutModal = ({
   useEffect(() => {
     if (order) {
       setOrderStatus(order.status || 'PENDING');
+      setSubmittedUtr(order.utr || '');
       setUtr('');
       setError('');
       setCompletedData(null);
@@ -40,24 +47,30 @@ export const UpiCheckoutModal = ({
       return;
     }
 
+    let inFlight = false;
     const interval = setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const res = await subscriptionService.getOrderStatus(order.orderId);
         if (res?.success && res?.data?.status) {
           const current = res.data.status;
           setOrderStatus(current);
+          if (res.data.utr) setSubmittedUtr(res.data.utr);
           if (current === 'COMPLETED') {
             setCompletedData(res.data);
-            if (onSuccess) onSuccess(res.data);
+            if (onSuccessRef.current) onSuccessRef.current(res.data);
           }
         }
-      } catch (err) {
+      } catch (_err) {
         // Silently tolerate background poll hiccups
+      } finally {
+        inFlight = false;
       }
     }, 3500);
 
     return () => clearInterval(interval);
-  }, [isOpen, order?.orderId, orderStatus, onSuccess]);
+  }, [isOpen, order?.orderId, orderStatus]);
 
   const handleCopyVpa = async () => {
     if (!order?.payeeVpa) return;
@@ -92,16 +105,21 @@ export const UpiCheckoutModal = ({
     setError('');
 
     try {
-      const res = await subscriptionService.verifyUtr(order.orderId, utr.trim());
+      const cleanedUtr = utr.trim();
+      const res = await subscriptionService.verifyUtr(order.orderId, cleanedUtr);
       if (res?.success) {
-        setOrderStatus('COMPLETED');
-        setCompletedData(res.data);
-        if (onSuccess) onSuccess(res.data);
+        const nextStatus = res?.data?.order?.status || 'VERIFYING';
+        setOrderStatus(nextStatus);
+        setSubmittedUtr(res?.data?.order?.utr || cleanedUtr);
+        if (nextStatus === 'COMPLETED') {
+          setCompletedData(res.data);
+          if (onSuccessRef.current) onSuccessRef.current(res.data);
+        }
       } else {
-        setError(res?.message || 'Verification failed. Please check the UTR.');
+        setError(res?.message || 'Submission failed. Please check the UTR.');
       }
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || 'Verification failed. Please check the UTR.');
+      setError(err?.response?.data?.message || err?.message || 'Submission failed. Please check the UTR.');
     } finally {
       setVerifying(false);
     }
@@ -128,14 +146,41 @@ export const UpiCheckoutModal = ({
             <p className="mt-1 text-sm text-slate-600">
               Your firm has been upgraded to <strong>{order.planName || order.plan}</strong>.
             </p>
-            {completedData?.order?.utr && (
+            {(completedData?.order?.utr || submittedUtr) && (
               <p className="mt-2 text-xs font-mono text-slate-500">
-                Verified UTR: <span className="text-slate-800 font-semibold">{completedData.order.utr}</span>
+                Verified UTR: <span className="text-slate-800 font-semibold">{completedData?.order?.utr || submittedUtr}</span>
               </p>
             )}
           </div>
           <div className="pt-4">
             <Button onClick={onClose} className="w-full">
+              Back to Firm Settings
+            </Button>
+          </div>
+        </div>
+      ) : orderStatus === 'VERIFYING' ? (
+        <div className="py-6 text-center space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+            <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+          <div>
+            <h3 className="text-xl font-bold text-slate-900">Payment Under Verification</h3>
+            <p className="mt-1 text-sm text-slate-600">
+              We recorded your UTR for <strong>{order.planName || order.plan}</strong>. Your plan will activate automatically once payment is confirmed.
+            </p>
+            {submittedUtr && (
+              <p className="mt-2 text-xs font-mono text-slate-500">
+                Submitted UTR: <span className="text-slate-800 font-semibold">{submittedUtr}</span>
+              </p>
+            )}
+            <p className="mt-1 text-[11px] font-mono text-slate-400">
+              Order #{order.orderId}
+            </p>
+          </div>
+          <div className="pt-4">
+            <Button onClick={onClose} variant="outline" className="w-full">
               Back to Firm Settings
             </Button>
           </div>
@@ -244,14 +289,14 @@ export const UpiCheckoutModal = ({
                 size="small"
                 disabled={verifying || !utr.trim()}
               >
-                {verifying ? 'Verifying...' : 'Verify & Activate'}
+                {verifying ? 'Submitting...' : 'Submit UTR'}
               </Button>
             </div>
             {error && (
               <p className="text-xs text-rose-600 font-medium">{error}</p>
             )}
             <p className="text-[11px] text-slate-500 leading-normal">
-              Found in your UPI app's transaction history under "UPI Ref No" or "UTR". Verification takes less than 2 seconds.
+              Found in your UPI app's transaction history under "UPI Ref No" or "UTR". Your plan activates once payment is confirmed.
             </p>
           </form>
         </div>
