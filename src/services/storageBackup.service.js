@@ -19,6 +19,7 @@ const LINK_TTL_SECONDS = 30 * 60;
 const NIGHTLY_RUN_EVERY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_BACKUP_FOLDER = 'Backups';
 const BACKUP_PATH_PREFIX = 'backups/nightly';
+const MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -222,9 +223,9 @@ class StorageBackupService {
       exportDir = created.exportDir;
       encryptedPath = `${zipPath}.enc`;
 
-      const keyMaterial = process.env.BACKUP_ENCRYPTION_KEY || process.env.JWT_SECRET;
+      const keyMaterial = process.env.BACKUP_ENCRYPTION_KEY;
       if (!keyMaterial) {
-        throw new Error('BACKUP_ENCRYPTION_KEY or JWT_SECRET is required for backup encryption');
+        throw new Error('BACKUP_ENCRYPTION_KEY is required for backup encryption');
       }
       await encryptFileGcm(zipPath, encryptedPath, keyMaterial);
       const checksum = await streamSha256(encryptedPath);
@@ -378,27 +379,39 @@ class StorageBackupService {
       text += ` Retrieve it securely here: ${downloadUrl}`;
     }
 
+    const attachments = [];
+    if (attachmentPath && fs.existsSync(attachmentPath)) {
+      try {
+        const fileStat = await fsp.stat(attachmentPath);
+        if (fileStat.size > MAX_EMAIL_ATTACHMENT_BYTES) {
+          const sizeMb = (fileStat.size / (1024 * 1024)).toFixed(1);
+          log.warn('[BACKUP] Skipping email attachment above size limit', {
+            firmId: String(firmId),
+            exportId: String(exportId),
+            size: fileStat.size,
+            maxBytes: MAX_EMAIL_ATTACHMENT_BYTES,
+          });
+          text += ` The backup archive (${sizeMb} MB) exceeds the email attachment limit and was not attached. Retrieve it via the secure link or Firm Settings.`;
+        } else {
+          const fileBuffer = await fsp.readFile(attachmentPath);
+          attachments.push({
+            content: fileBuffer.toString('base64'),
+            name: path.basename(attachmentPath),
+          });
+        }
+      } catch (err) {
+        log.error('[BACKUP] Failed to read backup attachment file', { err: err.message });
+      }
+    }
+
     const mailOptions = {
       to: resolvedRecipients.join(','),
       subject,
       text,
       html: `<p>${escapeHtml(text)}</p>`,
     };
-
-    if (attachmentPath && fs.existsSync(attachmentPath)) {
-      try {
-        const fileBuffer = await fsp.readFile(attachmentPath);
-        const base64Content = fileBuffer.toString('base64');
-        const fileName = path.basename(attachmentPath);
-        mailOptions.attachments = [
-          {
-            content: base64Content,
-            name: fileName,
-          }
-        ];
-      } catch (err) {
-        log.error('[BACKUP] Failed to read backup attachment file', { err: err.message });
-      }
+    if (attachments.length) {
+      mailOptions.attachments = attachments;
     }
 
     await emailService.sendDirectAuthEmail(mailOptions);

@@ -104,6 +104,9 @@ class StorageRestoreService {
       if (!keyMaterial) {
         throw new Error('BACKUP_ENCRYPTION_KEY or JWT_SECRET is required for backup decryption');
       }
+      if (!process.env.BACKUP_ENCRYPTION_KEY) {
+        log.warn('[RESTORE] Falling back to JWT_SECRET for legacy backup decryption; configure BACKUP_ENCRYPTION_KEY', { firmId });
+      }
       
       tempDir = path.join(os.tmpdir(), 'docketra-restores', String(firmId), jobId);
       ensureDir(tempDir);
