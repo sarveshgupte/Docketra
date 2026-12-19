@@ -10,6 +10,7 @@ const User = require('../models/User.model');
 const BackupJob = require('../models/BackupJob.model');
 const AuditLog = require('../models/AuditLog.model');
 const emailService = require('./email.service');
+const { withLock } = require('./redisLock.service');
 const { StorageProviderFactory } = require('./storage/StorageProviderFactory');
 const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
@@ -424,43 +425,48 @@ class StorageBackupService {
   }
 
   async runNightlyBackupsOnce() {
-    const firms = await Firm.find({
-      'settings.storageBackup.enabled': true,
-    }).select('_id settings.storageBackup').lean();
+    const lockResult = await withLock(
+      { key: 'scheduler:nightly_backups', ttlSeconds: 1800 },
+      async () => {
+        const firms = await Firm.find({
+          'settings.storageBackup.enabled': true,
+        }).select('_id settings.storageBackup').lean();
 
-    for (const firm of firms) {
-      try {
-        const frequency = firm?.settings?.storageBackup?.frequency || 'daily';
-        if (frequency === 'disabled') continue;
+        for (const firm of firms) {
+          try {
+            const frequency = firm?.settings?.storageBackup?.frequency || 'daily';
+            if (frequency === 'disabled') continue;
 
-        if (frequency === 'weekly' || frequency === 'monthly') {
-          const lastJob = await BackupJob.findOne({
-            firmId: String(firm._id),
-            status: 'success',
-          }).sort({ startedAt: -1 }).lean();
+            const lastJob = await BackupJob.findOne({
+              firmId: String(firm._id),
+              status: 'success',
+            }).sort({ startedAt: -1 }).lean();
 
-          if (lastJob && lastJob.startedAt) {
-            const daysSinceLastBackup = (Date.now() - new Date(lastJob.startedAt).getTime()) / (1000 * 60 * 60 * 24);
-            const thresholdDays = frequency === 'weekly' ? 7 : 30;
-            if (daysSinceLastBackup < thresholdDays - 0.1) {
-              log.info('[BACKUP]', { event: 'scheduled_backup_skipped_frequency', firmId: String(firm._id), frequency, daysSinceLastBackup });
-              continue;
+            if (lastJob && lastJob.startedAt) {
+              const daysSinceLastBackup = (Date.now() - new Date(lastJob.startedAt).getTime()) / (1000 * 60 * 60 * 24);
+              const thresholdDays = frequency === 'weekly' ? 7 : (frequency === 'monthly' ? 30 : 1);
+              if (daysSinceLastBackup < thresholdDays - 0.1) {
+                log.info('[BACKUP]', { event: 'scheduled_backup_skipped_frequency', firmId: String(firm._id), frequency, daysSinceLastBackup });
+                continue;
+              }
             }
+
+            await this.runBackupForFirm(firm._id, {
+              sendEmail: true,
+              recipients: firm?.settings?.storageBackup?.notificationRecipients || [],
+            });
+          } catch (error) {
+            log.error('[BACKUP]', {
+              event: 'nightly_backup_failed',
+              firmId: String(firm._id),
+              message: error.message,
+            });
           }
         }
-
-        await this.runBackupForFirm(firm._id, {
-          sendEmail: true,
-          recipients: firm?.settings?.storageBackup?.notificationRecipients || [],
-        });
-      } catch (error) {
-        log.error('[BACKUP]', {
-          event: 'nightly_backup_failed',
-          firmId: String(firm._id),
-          message: error.message,
-        });
       }
-    }
+    );
+
+    return lockResult;
   }
 
   scheduleNightlyBackups() {

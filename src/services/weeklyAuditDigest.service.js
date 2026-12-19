@@ -6,6 +6,7 @@ const SettingsAuditLog = require('../models/SettingsAuditLog.model');
 const Firm = require('../models/Firm.model');
 const User = require('../models/User.model');
 const emailService = require('./email.service');
+const { withLock } = require('./redisLock.service');
 const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
 
@@ -214,6 +215,24 @@ async function sendWeeklyAuditDigestEmail(firmId, { startDate, endDate, force = 
 
   const now = endDate ? new Date(endDate) : new Date();
   const start = startDate ? new Date(startDate) : new Date(now.getTime() - SEVEN_DAYS_MS);
+  const previousSentAt = firm.lastWeeklyAuditDigestSentAt || null;
+
+  if (!force) {
+    const claimed = await Firm.findOneAndUpdate(
+      {
+        _id: firm._id,
+        $or: [
+          { lastWeeklyAuditDigestSentAt: null },
+          { lastWeeklyAuditDigestSentAt: { $lt: new Date(now.getTime() - SEVEN_DAYS_MS) } },
+        ],
+      },
+      { $set: { lastWeeklyAuditDigestSentAt: now } },
+      { new: true }
+    );
+    if (!claimed) {
+      return { success: false, reason: 'already_sent_recently' };
+    }
+  }
 
   const items = await collectFirmWeeklyAuditLogs(firm._id, { startDate: start, endDate: now });
   const csvContent = generateAuditCsv(items);
@@ -272,17 +291,28 @@ async function sendWeeklyAuditDigestEmail(firmId, { startDate, endDate, force = 
     },
   ];
 
-  await emailService.sendDirectAuthEmail({
-    to: recipientEmail,
-    subject,
-    html,
-    text,
-    attachments,
-  });
+  try {
+    await emailService.sendDirectAuthEmail({
+      to: recipientEmail,
+      subject,
+      html,
+      text,
+      attachments,
+    });
+  } catch (err) {
+    if (!force) {
+      await Firm.findByIdAndUpdate(firm._id, {
+        lastWeeklyAuditDigestSentAt: previousSentAt,
+      }).catch(() => {});
+    }
+    throw err;
+  }
 
-  await Firm.findByIdAndUpdate(firm._id, {
-    lastWeeklyAuditDigestSentAt: now,
-  });
+  if (force) {
+    await Firm.findByIdAndUpdate(firm._id, {
+      lastWeeklyAuditDigestSentAt: now,
+    });
+  }
 
   log.info('[WEEKLY_AUDIT] Sent weekly audit digest email', {
     firmId: firm._id,
@@ -304,32 +334,42 @@ async function sendWeeklyAuditDigestEmail(firmId, { startDate, endDate, force = 
 async function sendAllFirmsWeeklyAuditDigests() {
   if (mongoose.connection.readyState === 0) return { processed: 0, sent: 0 };
 
-  const sevenDaysAgo = new Date(Date.now() - SEVEN_DAYS_MS);
+  const lockResult = await withLock(
+    { key: 'scheduler:weekly_audit_digest', ttlSeconds: 300 },
+    async () => {
+      const sevenDaysAgo = new Date(Date.now() - SEVEN_DAYS_MS);
 
-  // Find firms where weekly digest is enabled and hasn't been sent in past 7 days
-  const eligibleFirms = await Firm.find({
-    status: { $ne: 'deleted' },
-    'settings.firm.weeklyAuditDigestEnabled': { $ne: false },
-    $or: [
-      { lastWeeklyAuditDigestSentAt: null },
-      { lastWeeklyAuditDigestSentAt: { $lt: sevenDaysAgo } },
-    ],
-  }).select('_id name settings.firm lastWeeklyAuditDigestSentAt').lean();
+      // Find firms where weekly digest is enabled and hasn't been sent in past 7 days
+      const eligibleFirms = await Firm.find({
+        status: { $ne: 'deleted' },
+        'settings.firm.weeklyAuditDigestEnabled': { $ne: false },
+        $or: [
+          { lastWeeklyAuditDigestSentAt: null },
+          { lastWeeklyAuditDigestSentAt: { $lt: sevenDaysAgo } },
+        ],
+      }).select('_id name settings.firm lastWeeklyAuditDigestSentAt').lean();
 
-  let sent = 0;
-  for (const firm of eligibleFirms) {
-    try {
-      const res = await sendWeeklyAuditDigestEmail(firm._id);
-      if (res?.success) sent += 1;
-    } catch (err) {
-      log.error('[WEEKLY_AUDIT] Failed to send digest for firm', {
-        firmId: firm._id,
-        error: err.message,
-      });
+      let sent = 0;
+      for (const firm of eligibleFirms) {
+        try {
+          const res = await sendWeeklyAuditDigestEmail(firm._id);
+          if (res?.success) sent += 1;
+        } catch (err) {
+          log.error('[WEEKLY_AUDIT] Failed to send digest for firm', {
+            firmId: firm._id,
+            error: err.message,
+          });
+        }
+      }
+
+      return { processed: eligibleFirms.length, sent };
     }
-  }
+  );
 
-  return { processed: eligibleFirms.length, sent };
+  if (lockResult.skipped) {
+    return { processed: 0, sent: 0, skipped: true };
+  }
+  return lockResult.value;
 }
 
 let schedulerTimer = null;

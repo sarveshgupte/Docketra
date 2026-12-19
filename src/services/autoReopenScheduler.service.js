@@ -1,4 +1,5 @@
 const { reopenDuePending, processExpiredPendedDockets } = require('./docketWorkflow.service');
+const { withLock } = require('./redisLock.service');
 const log = require('../utils/log');
 
 /**
@@ -62,7 +63,13 @@ const startScheduler = (intervalMinutes = 15) => {
     if (isRunning) return;
     isRunning = true;
     try {
-      await runAutoReopenJob();
+      const lockResult = await withLock(
+        { key: 'scheduler:auto_reopen', ttlSeconds: Math.max(60, intervalMinutes * 60) },
+        runAutoReopenJob
+      );
+      if (lockResult.skipped) {
+        log.info(`[AutoReopen] ${label} skipped (lock held by another instance)`);
+      }
     } catch (error) {
       log.error(`[AutoReopen] ${label} failed:`, error);
     } finally {

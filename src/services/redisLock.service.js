@@ -57,7 +57,21 @@ const releaseLock = async ({ key, token }) => {
   );
 };
 
+const withLock = async ({ key, ttlSeconds = 30 }, fn) => {
+  const lock = await acquireLock({ key, ttlSeconds });
+  if (!lock?.acquired) {
+    return { skipped: true, reason: 'lock_held' };
+  }
+  try {
+    const value = await fn();
+    return { skipped: false, value };
+  } finally {
+    await releaseLock(lock).catch(() => {});
+  }
+};
+
 module.exports = {
   acquireLock,
   releaseLock,
+  withLock,
 };

@@ -10,6 +10,7 @@ const { DocketActivity } = require('../models/DocketActivity.model');
 const AuditLog = require('../models/AuditLog.model');
 const EodDigest = require('../models/EodDigest.model');
 const emailService = require('./email.service');
+const { withLock } = require('./redisLock.service');
 const { runFirmGeminiTask } = require('./ai/geminiTask.service');
 const { normalizeRole } = require('../utils/role.utils');
 const {
@@ -742,6 +743,46 @@ async function generateEodDigestForManager({
     if (!recipient) {
       emailStatus = 'skipped';
     } else {
+      const stalePendingCutoff = new Date(now.getTime() - 15 * 60 * 1000);
+      let claimed = null;
+      try {
+        claimed = await EodDigest.findOneAndUpdate(
+          {
+            firmId: firm._id,
+            managerId: manager._id,
+            scope: resolvedScope,
+            dateKey,
+            $or: [
+              { emailStatus: { $in: ['skipped', 'failed'] } },
+              { emailStatus: 'pending', updatedAt: { $lt: stalePendingCutoff } },
+            ],
+          },
+          { $set: { ...digestPayload, emailStatus: 'pending', emailSentAt: null, emailError: null } },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        ).lean();
+      } catch (err) {
+        if (err && err.code === 11000) {
+          const existing = await EodDigest.findOne({
+            firmId: firm._id,
+            managerId: manager._id,
+            scope: resolvedScope,
+            dateKey,
+          }).lean();
+          if (existing) return existing;
+        }
+        throw err;
+      }
+
+      if (!claimed) {
+        const existing = await EodDigest.findOne({
+          firmId: firm._id,
+          managerId: manager._id,
+          scope: resolvedScope,
+          dateKey,
+        }).lean();
+        if (existing) return existing;
+      }
+
       try {
         const subject = `[DocketsHQ] EOD Team Digest: ${firm.name || 'Practice'} (${dateKey})`;
         await emailService.sendDirectAuthEmail({
@@ -866,67 +907,77 @@ async function runScheduledEodDigests({ now = new Date() } = {}) {
     return { firmsScanned: 0, digestsSent: 0 };
   }
 
-  const ist = getIstWindow(now);
-  const firms = await Firm.find({
-    status: { $ne: 'deleted' },
-    'settings.firm.eodDigestEnabled': { $ne: false },
-  })
-    .select('_id name settings.firm')
-    .lean();
+  const lockResult = await withLock(
+    { key: 'scheduler:eod_digest', ttlSeconds: 300 },
+    async () => {
+      const ist = getIstWindow(now);
+      const firms = await Firm.find({
+        status: { $ne: 'deleted' },
+        'settings.firm.eodDigestEnabled': { $ne: false },
+      })
+        .select('_id name settings.firm')
+        .lean();
 
-  let digestsSent = 0;
+      let digestsSent = 0;
 
-  for (const firm of firms) {
-    const firmSettings = firm.settings?.firm || {};
-    if (firmSettings.skipWeekends !== false && ist.isWeekend) {
-      continue;
-    }
+      for (const firm of firms) {
+        const firmSettings = firm.settings?.firm || {};
+        if (firmSettings.skipWeekends !== false && ist.isWeekend) {
+          continue;
+        }
 
-    const configuredTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(firmSettings.eodDigestTime || '').trim())
-      ? String(firmSettings.eodDigestTime).trim()
-      : '19:00';
+        const configuredTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(firmSettings.eodDigestTime || '').trim())
+          ? String(firmSettings.eodDigestTime).trim()
+          : '19:00';
 
-    if (ist.currentHHmm < configuredTime) {
-      continue;
-    }
+        if (ist.currentHHmm < configuredTime) {
+          continue;
+        }
 
-    const firmUsers = await loadActiveFirmUsers(firm._id);
-    const eligibleManagers = firmUsers.filter((candidate) => getDirectReportsForManager(candidate, firmUsers).length > 0);
-    if (eligibleManagers.length === 0) continue;
+        const firmUsers = await loadActiveFirmUsers(firm._id);
+        const eligibleManagers = firmUsers.filter((candidate) => getDirectReportsForManager(candidate, firmUsers).length > 0);
+        if (eligibleManagers.length === 0) continue;
 
-    const alreadySent = await EodDigest.find({
-      firmId: firm._id,
-      dateKey: ist.dateKey,
-      scope: 'DIRECT',
-      emailStatus: 'sent',
-    })
-      .select('managerId')
-      .lean();
-    const sentManagerIds = new Set(alreadySent.map((d) => String(d.managerId)));
-
-    for (const manager of eligibleManagers) {
-      if (sentManagerIds.has(String(manager._id))) continue;
-      try {
-        const result = await generateEodDigestForManager({
-          firm,
-          manager,
-          firmUsers,
+        const alreadySent = await EodDigest.find({
+          firmId: firm._id,
+          dateKey: ist.dateKey,
           scope: 'DIRECT',
-          now,
-          sendEmail: true,
-        });
-        if (result?.emailStatus === 'sent') digestsSent += 1;
-      } catch (err) {
-        log.error('[EOD_DIGEST] Scheduled digest failed for manager', {
-          firmId: String(firm._id),
-          managerId: String(manager._id),
-          message: err.message,
-        });
-      }
-    }
-  }
+          emailStatus: 'sent',
+        })
+          .select('managerId')
+          .lean();
+        const sentManagerIds = new Set(alreadySent.map((d) => String(d.managerId)));
 
-  return { firmsScanned: firms.length, digestsSent };
+        for (const manager of eligibleManagers) {
+          if (sentManagerIds.has(String(manager._id))) continue;
+          try {
+            const result = await generateEodDigestForManager({
+              firm,
+              manager,
+              firmUsers,
+              scope: 'DIRECT',
+              now,
+              sendEmail: true,
+            });
+            if (result?.emailStatus === 'sent') digestsSent += 1;
+          } catch (err) {
+            log.error('[EOD_DIGEST] Scheduled digest failed for manager', {
+              firmId: String(firm._id),
+              managerId: String(manager._id),
+              message: err.message,
+            });
+          }
+        }
+      }
+
+      return { firmsScanned: firms.length, digestsSent };
+    }
+  );
+
+  if (lockResult.skipped) {
+    return { firmsScanned: 0, digestsSent: 0, skipped: true };
+  }
+  return lockResult.value;
 }
 
 let eodSchedulerTimer = null;
