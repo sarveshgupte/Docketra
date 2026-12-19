@@ -137,6 +137,7 @@ const marketingCsImporter = () => import('../pages/marketing/CompanySecretariesS
 const marketingLegalImporter = () => import('../pages/marketing/CorporateLegalTeamsSolutionPage');
 const marketingCaImporter = () => import('../pages/marketing/CharteredAccountantsSolutionPage');
 const marketingMcaCalculatorImporter = () => import('../pages/marketing/McaLateFeeCalculatorPage');
+const marketingComplianceCalendarToolImporter = () => import('../pages/marketing/ComplianceCalendarToolPage');
 
 export const MarketingHomePage = lazyPage(marketingHomeImporter, 'HomePage');
 export const MarketingFeaturesPage = lazyPage(marketingFeaturesImporter, 'FeaturesPage');
@@ -153,6 +154,7 @@ export const MarketingCompanySecretariesPage = lazyPage(marketingCsImporter, 'Co
 export const MarketingCorporateLegalTeamsPage = lazyPage(marketingLegalImporter, 'CorporateLegalTeamsSolutionPage');
 export const MarketingCharteredAccountantsPage = lazyPage(marketingCaImporter, 'CharteredAccountantsSolutionPage');
 export const MarketingMcaCalculatorPage = lazyPage(marketingMcaCalculatorImporter, 'McaLateFeeCalculatorPage');
+export const MarketingComplianceCalendarToolPage = lazyPage(marketingComplianceCalendarToolImporter, 'ComplianceCalendarToolPage');
 
 const ROUTE_PRELOAD_MAP = {
   '/': [marketingHomeImporter, 'HomePage'],
@@ -171,6 +173,7 @@ const ROUTE_PRELOAD_MAP = {
   '/privacy': [marketingPrivacyImporter, 'PrivacyPage'],
   '/acceptable-use': [marketingAcceptableUseImporter, 'AcceptableUsePage'],
   '/tools/mca-late-fee-calculator': [marketingMcaCalculatorImporter, 'McaLateFeeCalculatorPage'],
+  '/tools/compliance-calendar': [marketingComplianceCalendarToolImporter, 'ComplianceCalendarToolPage'],
 };
 
 export const preloadMatchingRoute = async (pathname = (typeof window !== 'undefined' ? window.location.pathname : '/')) => {

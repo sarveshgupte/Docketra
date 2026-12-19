@@ -21,6 +21,7 @@ const PUBLIC_ROUTES = [
   '/solutions/corporate-legal-teams',
   '/compare/docketshq-vs-excel-whatsapp',
   '/tools/mca-late-fee-calculator',
+  '/tools/compliance-calendar',
   '/about',
   '/contact',
   '/security',

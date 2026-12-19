@@ -18,6 +18,7 @@ DocketsHQ combines CMS, CRM, client document intake, MCA/ROC and tax compliance 
 - [For Corporate Legal Teams](https://docketshq.com/solutions/corporate-legal-teams): In-house legal intake, contract dockets, subsidiary compliance
 - [DocketsHQ vs Excel & WhatsApp](https://docketshq.com/compare/docketshq-vs-excel-whatsapp): Comparison for Indian compliance firms
 - [MCA / ROC Late-Fee Calculator](https://docketshq.com/tools/mca-late-fee-calculator): Free estimator for AOC-4, MGT-7, event-based e-forms, and DIR-3 KYC penalties
+- [FY 2026-27 Statutory Compliance Calendar](https://docketshq.com/tools/compliance-calendar): Filterable ROC, GST, TDS, and Income Tax due dates with .ics calendar export
 - [Security & BYOS Overview](https://docketshq.com/security): Google Drive `drive.file` isolation, folder tamper guard, RBAC
 - [About](https://docketshq.com/about): Who DocketsHQ serves and product model
 - [Contact](https://docketshq.com/contact): Early access and security inquiries (`sarveshgupte@gmail.com`)

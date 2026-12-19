@@ -69,6 +69,7 @@ export const ROUTES = {
   PRICING: '/pricing',
   FEATURES: '/features',
   TOOLS_MCA_LATE_FEE_CALCULATOR: '/tools/mca-late-fee-calculator',
+  TOOLS_COMPLIANCE_CALENDAR: '/tools/compliance-calendar',
 };
 
 export const hasValidFirmSlug = (firmSlug) => Boolean(firmSlug && !String(firmSlug).includes('undefined'));

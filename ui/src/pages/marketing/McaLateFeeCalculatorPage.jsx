@@ -372,6 +372,12 @@ export const McaLateFeeCalculatorPage = () => {
         </div>
         <div className="mt-4 flex shrink-0 flex-wrap gap-3 sm:mt-0">
           <Link
+            to="/tools/compliance-calendar"
+            className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+          >
+            FY 2026–27 Calendar
+          </Link>
+          <Link
             to="/solutions/company-secretaries"
             className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
           >

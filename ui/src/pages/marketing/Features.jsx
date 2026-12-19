@@ -122,6 +122,11 @@ const RELATED_LINKS = [
     title: 'Free MCA Late-Fee Calculator',
     desc: 'Estimate AOC-4, MGT-7, event-based, and DIR-3 KYC fees.',
   },
+  {
+    to: '/tools/compliance-calendar',
+    title: 'FY 2026–27 Compliance Calendar',
+    desc: 'Filter ROC, GST, TDS, and Income Tax due dates + .ics export.',
+  },
 ];
 
 export const FeaturesPage = () => (

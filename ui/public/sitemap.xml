@@ -19,6 +19,12 @@
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>https://docketshq.com/tools/compliance-calendar</loc>
+    <lastmod>2026-12-19</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>https://docketshq.com/solutions/company-secretaries</loc>
     <lastmod>2026-12-19</lastmod>
     <changefreq>monthly</changefreq>
