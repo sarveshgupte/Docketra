@@ -799,8 +799,11 @@ export const MarketingFooter = () => (
           <Link to="/compare/docketshq-vs-excel-whatsapp" className="text-amber-400 hover:text-amber-300 font-semibold transition-colors whitespace-nowrap">
             vs. Excel &amp; WhatsApp
           </Link>
+          <Link to="/tools/client-tracker-cleaner" className="hover:text-amber-400 transition-colors whitespace-nowrap">
+            Client Tracker Cleaner
+          </Link>
           <Link to="/tools/mca-late-fee-calculator" className="hover:text-amber-400 transition-colors whitespace-nowrap">
-            MCA Late-Fee Calculator
+            MCA Late-Fee Checker
           </Link>
           <Link to="/tools/compliance-calendar" className="hover:text-amber-400 transition-colors whitespace-nowrap">
             Compliance Calendar FY 2026–27

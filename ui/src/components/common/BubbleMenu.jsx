@@ -219,13 +219,23 @@ export default function BubbleMenu({
                 <div className="my-1 border-t border-slate-100" />
                 <div className="px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Free Tools</div>
                 <Link
+                  to="/tools/client-tracker-cleaner"
+                  className="flex items-center gap-2 rounded-xs px-2 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+                >
+                  <span className="h-1.5 w-1.5 rounded-xs bg-sky-500 shrink-0" />
+                  <div>
+                    <p className="font-bold leading-none text-slate-900">Client Tracker Cleaner</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Audit Excel/CSV &amp; PAN/GST</p>
+                  </div>
+                </Link>
+                <Link
                   to="/tools/mca-late-fee-calculator"
                   className="flex items-center gap-2 rounded-xs px-2 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
                 >
                   <span className="h-1.5 w-1.5 rounded-xs bg-amber-500 shrink-0" />
                   <div>
-                    <p className="font-bold leading-none text-slate-900">MCA Late-Fee Calculator</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">AOC-4, MGT-7 &amp; DIR-3 KYC</p>
+                    <p className="font-bold leading-none text-slate-900">MCA Late-Fee Checker</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">AOC-4 + MGT-7 combo &amp; batch</p>
                   </div>
                 </Link>
                 <Link
@@ -404,14 +414,25 @@ export default function BubbleMenu({
                 <div className="my-1 border-t border-slate-100" />
                 <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 mb-1 px-1">Free Tools</div>
                 <Link
+                  to="/tools/client-tracker-cleaner"
+                  className="flex items-center gap-2 rounded-xs px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
+                  onClick={handleClose}
+                >
+                  <span className="h-1.5 w-1.5 rounded-xs bg-sky-500 shrink-0" />
+                  <div>
+                    <p className="font-bold leading-none text-slate-900">Client Tracker Cleaner</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">Audit Excel/CSV &amp; PAN/GST</p>
+                  </div>
+                </Link>
+                <Link
                   to="/tools/mca-late-fee-calculator"
                   className="flex items-center gap-2 rounded-xs px-2.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
                   onClick={handleClose}
                 >
                   <span className="h-1.5 w-1.5 rounded-xs bg-amber-500 shrink-0" />
                   <div>
-                    <p className="font-bold leading-none text-slate-900">MCA Late-Fee Calculator</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">AOC-4, MGT-7 &amp; DIR-3 KYC</p>
+                    <p className="font-bold leading-none text-slate-900">MCA Late-Fee Checker</p>
+                    <p className="text-[10px] text-slate-500 mt-0.5">AOC-4 + MGT-7 combo &amp; batch</p>
                   </div>
                 </Link>
                 <Link

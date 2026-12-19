@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Section } from '../../components/layout/Section';
+import { ArrowRight, CheckCircle2, Copy, CopyCheck, Flame } from 'lucide-react';
 import SeoHead from '../../components/common/SeoHead';
+import ToolsShell from '../../components/marketing/ToolsShell';
 
 const CAPITAL_SLABS = [
   { id: 'less_1l', label: 'Less than ₹1,00,000', fee: 200 },
@@ -14,19 +15,28 @@ const CAPITAL_SLABS = [
 
 const FORM_TYPES = [
   {
+    id: 'annual_combo',
+    label: 'Annual Pair (AOC-4 + MGT-7 / 7A together)',
+    rule: 'Flat ₹200/day combined (₹100/day per form, uncapped)',
+    formsCount: 2,
+  },
+  {
     id: 'annual',
-    label: 'Annual Filings (AOC-4, MGT-7, MGT-7A)',
+    label: 'Single Annual (AOC-4 or MGT-7/7A)',
     rule: 'Flat ₹100 per day of delay per form (uncapped)',
+    formsCount: 1,
   },
   {
     id: 'event',
     label: 'Event-Based Forms (DIR-12, INC-22, MGT-14, PAS-3, ADT-1, DPT-3)',
     rule: '2× to 12× normal fee multiplier based on delay slab',
+    formsCount: 1,
   },
   {
     id: 'dir3kyc',
     label: 'Director KYC (DIR-3 KYC / Web)',
-    rule: 'Flat ₹5,000 penalty after due date',
+    rule: 'Flat ₹5,000 penalty per director after due date',
+    formsCount: 1,
   },
 ];
 
@@ -41,16 +51,12 @@ const EVENT_MULTIPLIERS = [
 const TOOL_SCHEMA = {
   '@context': 'https://schema.org',
   '@type': 'WebApplication',
-  name: 'MCA / ROC Late-Fee Calculator',
+  name: 'MCA / ROC Late-Fee Checker (Batch & Combo)',
   url: 'https://docketshq.com/tools/mca-late-fee-calculator',
   applicationCategory: 'FinanceApplication',
   operatingSystem: 'Web',
-  description: 'Free calculator to estimate MCA V3 additional filing fees for Indian companies under the Companies (Registration Offices and Fees) Rules, 2014.',
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'INR',
-  },
+  description: 'Free MCA V3 late-fee estimator for Indian CS & CA firms: calculate AOC-4 + MGT-7 combo exposure, batch client groups, event-based 2×–12× slabs, and DIR-3 KYC penalties.',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'INR' },
 };
 
 const MS_PER_DAY = 86400000;
@@ -68,50 +74,70 @@ export const getDaysDelayed = (dueDate, filingDate) => {
   return Math.round((filingMs - dueMs) / MS_PER_DAY);
 };
 
-export const calculateMcaLateFee = ({ formType, capitalSlabId, dueDate, filingDate }) => {
+export const calculateMcaLateFee = ({ formType, capitalSlabId, dueDate, filingDate, entityCount = 1 }) => {
+  const safeCount = Math.max(1, Math.min(500, Number(entityCount) || 1));
   const daysDelayed = getDaysDelayed(dueDate, filingDate);
   const slab = CAPITAL_SLABS.find((item) => item.id === capitalSlabId) || CAPITAL_SLABS[1];
 
   if (formType === 'dir3kyc') {
-    const additionalFee = daysDelayed > 0 ? 5000 : 0;
+    const unitAdditional = daysDelayed > 0 ? 5000 : 0;
     return {
       normalFee: 0,
-      additionalFee,
-      totalFee: additionalFee,
+      additionalFee: unitAdditional * safeCount,
+      totalFee: unitAdditional * safeCount,
+      unitTotal: unitAdditional,
+      dailyBurnRate: 0,
+      activeMultiplier: null,
       daysDelayed,
-      slabLabel: daysDelayed > 0 ? 'Flat ₹5,000 penalty' : 'Filed on time',
+      entityCount: safeCount,
+      slabLabel: daysDelayed > 0 ? 'Flat ₹5,000 penalty / director' : 'Filed on time',
     };
   }
 
-  const normalFee = slab.fee;
+  const formsCount = formType === 'annual_combo' ? 2 : 1;
+  const unitNormal = slab.fee * formsCount;
+
   if (daysDelayed === 0) {
     return {
-      normalFee,
+      normalFee: unitNormal * safeCount,
       additionalFee: 0,
-      totalFee: normalFee,
+      totalFee: unitNormal * safeCount,
+      unitTotal: unitNormal,
+      dailyBurnRate: 0,
+      activeMultiplier: null,
       daysDelayed: 0,
+      entityCount: safeCount,
       slabLabel: 'Filed on time',
     };
   }
 
-  if (formType === 'annual') {
-    const additionalFee = daysDelayed * 100;
+  if (formType === 'annual' || formType === 'annual_combo') {
+    const perDayPerEntity = 100 * formsCount;
+    const unitAdditional = daysDelayed * perDayPerEntity;
     return {
-      normalFee,
-      additionalFee,
-      totalFee: normalFee + additionalFee,
+      normalFee: unitNormal * safeCount,
+      additionalFee: unitAdditional * safeCount,
+      totalFee: (unitNormal + unitAdditional) * safeCount,
+      unitTotal: unitNormal + unitAdditional,
+      dailyBurnRate: perDayPerEntity * safeCount,
+      activeMultiplier: null,
       daysDelayed,
-      slabLabel: `₹100 × ${daysDelayed} day${daysDelayed === 1 ? '' : 's'} (uncapped)`,
+      entityCount: safeCount,
+      slabLabel: `₹${perDayPerEntity}/day × ${daysDelayed} day${daysDelayed === 1 ? '' : 's'} (uncapped)`,
     };
   }
 
   const tier = EVENT_MULTIPLIERS.find((row) => daysDelayed <= row.maxDays) || EVENT_MULTIPLIERS[EVENT_MULTIPLIERS.length - 1];
-  const additionalFee = normalFee * tier.multiplier;
+  const unitAdditional = unitNormal * tier.multiplier;
   return {
-    normalFee,
-    additionalFee,
-    totalFee: normalFee + additionalFee,
+    normalFee: unitNormal * safeCount,
+    additionalFee: unitAdditional * safeCount,
+    totalFee: (unitNormal + unitAdditional) * safeCount,
+    unitTotal: unitNormal + unitAdditional,
+    dailyBurnRate: 0,
+    activeMultiplier: tier.multiplier,
     daysDelayed,
+    entityCount: safeCount,
     slabLabel: `${tier.multiplier}× normal fee (${tier.label})`,
   };
 };
@@ -122,16 +148,26 @@ const formatInr = (amount) => new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 0,
 }).format(amount);
 
+const getTodayIso = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 export const McaLateFeeCalculatorPage = () => {
-  const [formType, setFormType] = useState('annual');
+  const [formType, setFormType] = useState('annual_combo');
   const [capitalSlabId, setCapitalSlabId] = useState('1l_5l');
   const [dueDate, setDueDate] = useState('2026-10-29');
   const [filingDate, setFilingDate] = useState('2026-11-28');
+  const [entityCount, setEntityCount] = useState(1);
   const [copied, setCopied] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
 
   const result = useMemo(
-    () => calculateMcaLateFee({ formType, capitalSlabId, dueDate, filingDate }),
-    [formType, capitalSlabId, dueDate, filingDate],
+    () => calculateMcaLateFee({ formType, capitalSlabId, dueDate, filingDate, entityCount }),
+    [formType, capitalSlabId, dueDate, filingDate, entityCount],
   );
 
   const selectedForm = FORM_TYPES.find((item) => item.id === formType) || FORM_TYPES[0];
@@ -141,91 +177,126 @@ export const McaLateFeeCalculatorPage = () => {
     && parseUtcDate(filingDate) < parseUtcDate(dueDate);
 
   const handleCopy = async () => {
+    const unitWord = formType === 'dir3kyc' ? 'director' : 'company';
     const summary = [
-      `MCA Late-Fee Estimate (${selectedForm.label})`,
+      `*MCA Late-Fee Estimate* — ${selectedForm.label}`,
       formType === 'dir3kyc' ? null : `Authorized capital: ${selectedCapital.label}`,
-      `Due date: ${dueDate} | Filing date: ${filingDate} (${result.daysDelayed} day${result.daysDelayed === 1 ? '' : 's'} late)`,
+      `Due: ${dueDate} | Filing: ${filingDate} (${result.daysDelayed} day${result.daysDelayed === 1 ? '' : 's'} late)`,
+      result.entityCount > 1 ? `Batch size: ${result.entityCount} ${unitWord}${result.entityCount === 1 ? '' : 's'} (${formatInr(result.unitTotal)} each)` : null,
       `Normal fee: ${formatInr(result.normalFee)}`,
       `Additional fee: ${formatInr(result.additionalFee)} (${result.slabLabel})`,
-      `Estimated total: ${formatInr(result.totalFee)}`,
+      `*Estimated total: ${formatInr(result.totalFee)}*`,
+      result.dailyBurnRate > 0 ? `Delay exposure grows by ${formatInr(result.dailyBurnRate)}/day until filed.` : null,
       'Indicative estimate — verify final challan on MCA V3.',
     ].filter(Boolean).join('\n');
 
     try {
       await navigator.clipboard.writeText(summary);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setStatusMessage('Copied WhatsApp and email estimate to clipboard.');
+      window.setTimeout(() => setCopied(false), 2200);
     } catch {
       setCopied(false);
+      setStatusMessage('Clipboard access blocked. Select and copy the fee breakdown manually.');
     }
   };
 
   return (
-    <Section>
+    <ToolsShell
+      eyebrow="Free Tool · MCA V3 Rules"
+      title="MCA / ROC Late-Fee"
+      accentTitle="Checker."
+      subtitle="Model AOC-4 + MGT-7 combined exposure, batch multiple companies or directors, and copy a clean WhatsApp-ready client fee note."
+      trustNote="Companies (Registration Offices and Fees) Rules, 2014"
+    >
       <SeoHead
         canonicalPath="/tools/mca-late-fee-calculator"
-        title="MCA / ROC Late-Fee Calculator (AOC-4, MGT-7) | DocketsHQ"
-        description="Free MCA late-fee calculator for Indian CS & CA firms: estimate AOC-4/MGT-7 ₹100/day fees, event-based 2x–12x slabs, and DIR-3 KYC ₹5,000 penalties."
+        title="MCA / ROC Late-Fee Checker (AOC-4 + MGT-7 Combo) | DocketsHQ"
+        description="Free MCA late-fee estimator for Indian CS & CA firms: calculate AOC-4 + MGT-7 combo fees, batch client exposure, event-based 2x–12x slabs, and DIR-3 KYC penalties."
         jsonLd={TOOL_SCHEMA}
       />
 
-      <header className="mx-auto max-w-3xl text-center">
-        <p className="inline-flex items-center gap-2 rounded-sm border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
-          Free Tool · Companies (Registration Offices and Fees) Rules, 2014
-        </p>
-        <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl lg:text-5xl [text-wrap:balance]">
-          MCA / ROC Late-Fee Calculator
-        </h1>
-        <p className="mt-4 text-base leading-relaxed text-slate-600 sm:text-lg [text-wrap:pretty]">
-          Quickly estimate normal and additional MCA V3 filing fees for annual returns (AOC-4, MGT-7/7A), event-based e-forms, and delayed DIR-3 KYC filings.
-        </p>
-      </header>
+      <div role="status" aria-live="polite" className="sr-only">
+        {statusMessage}
+      </div>
 
-      <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start">
+        <section aria-label="Filing inputs" className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
           <div className="space-y-6">
             <div>
-              <label htmlFor="mca-form-type" className="block text-sm font-semibold text-slate-900">
-                Filing category
-              </label>
-              <select
-                id="mca-form-type"
-                value={formType}
-                onChange={(e) => setFormType(e.target.value)}
-                className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-              >
-                {FORM_TYPES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1.5 text-xs text-slate-600">{selectedForm.rule}</p>
+              <span className="block text-[14px] font-bold text-slate-950">
+                Filing scenario
+              </span>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2" role="group" aria-label="Select filing scenario">
+                {FORM_TYPES.map((item) => {
+                  const active = formType === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFormType(item.id)}
+                      className={`rounded-lg border px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                        active
+                          ? 'border-slate-950 bg-slate-950 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400 hover:bg-white'
+                      }`}
+                    >
+                      <span className="block text-[13px] font-semibold leading-snug">{item.label}</span>
+                      <span className={`mt-1 block text-[11px] leading-snug ${active ? 'text-amber-300' : 'text-slate-500'}`}>
+                        {item.rule}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {formType !== 'dir3kyc' && (
+            <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_160px]">
+              {formType !== 'dir3kyc' ? (
+                <div>
+                  <label htmlFor="mca-capital-slab" className="block text-[14px] font-semibold text-slate-900">
+                    Authorized (nominal) share capital
+                  </label>
+                  <select
+                    id="mca-capital-slab"
+                    value={capitalSlabId}
+                    onChange={(e) => setCapitalSlabId(e.target.value)}
+                    className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 sm:text-[14px]"
+                  >
+                    {CAPITAL_SLABS.map((slab) => (
+                      <option key={slab.id} value={slab.id}>
+                        {`${slab.label} (${formatInr(slab.fee)} / form)`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-700">
+                  DIR-3 KYC carries a flat <strong className="text-slate-950">₹5,000</strong> late penalty per director irrespective of company share capital.
+                </div>
+              )}
+
               <div>
-                <label htmlFor="mca-capital-slab" className="block text-sm font-semibold text-slate-900">
-                  Authorized (nominal) share capital
+                <label htmlFor="mca-entity-count" className="block text-[14px] font-semibold text-slate-900">
+                  {formType === 'dir3kyc' ? 'Directors' : 'Companies'}
                 </label>
-                <select
-                  id="mca-capital-slab"
-                  value={capitalSlabId}
-                  onChange={(e) => setCapitalSlabId(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                >
-                  {CAPITAL_SLABS.map((slab) => (
-                    <option key={slab.id} value={slab.id}>
-                      {slab.label} ({formatInr(slab.fee)} normal fee)
-                    </option>
-                  ))}
-                </select>
+                <input
+                  id="mca-entity-count"
+                  type="number"
+                  min={1}
+                  max={500}
+                  inputMode="numeric"
+                  value={entityCount}
+                  onChange={(e) => setEntityCount(e.target.value)}
+                  className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900 tabular-nums focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 sm:text-[14px]"
+                />
               </div>
-            )}
+            </div>
 
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <label htmlFor="mca-due-date" className="block text-sm font-semibold text-slate-900">
+                <label htmlFor="mca-due-date" className="block text-[14px] font-semibold text-slate-900">
                   Statutory due date
                 </label>
                 <input
@@ -233,47 +304,70 @@ export const McaLateFeeCalculatorPage = () => {
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                  className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900 tabular-nums focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 sm:text-[14px]"
                 />
               </div>
 
               <div>
-                <label htmlFor="mca-filing-date" className="block text-sm font-semibold text-slate-900">
-                  Actual / planned filing date
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="mca-filing-date" className="block text-[14px] font-semibold text-slate-900">
+                    Actual / planned filing date
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setFilingDate(getTodayIso())}
+                    className="text-[12px] font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                  >
+                    Set today
+                  </button>
+                </div>
                 <input
                   id="mca-filing-date"
                   type="date"
                   value={filingDate}
                   onChange={(e) => setFilingDate(e.target.value)}
-                  className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 tabular-nums focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                  className="mt-2 w-full rounded-md border border-slate-300 bg-white px-3.5 py-2.5 text-[16px] text-slate-900 tabular-nums focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/30 sm:text-[14px]"
                 />
               </div>
             </div>
 
             {hasInvalidOrder && (
-              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              <p className="inline-flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] font-medium text-emerald-900">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
                 Planned filing date is before the due date — delay is counted as 0 days (no additional fee).
               </p>
             )}
           </div>
-        </div>
+        </section>
 
         <aside
           aria-live="polite"
-          className="rounded-2xl border border-slate-200 bg-slate-950 p-6 text-white sm:p-7"
+          className="rounded-xl border border-slate-800 bg-[#0b1120] p-6 text-white sm:p-7"
         >
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-400">
-            Estimated MCA Fee Breakdown
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-amber-300">
+            Estimated MCA Fee Exposure
           </p>
-          <p className="mt-3 text-4xl font-extrabold tracking-tight tabular-nums">
+          <p className="mt-2.5 text-[40px] font-extrabold leading-none tracking-[-0.02em] tabular-nums">
             {formatInr(result.totalFee)}
           </p>
-          <p className="mt-1 text-xs text-slate-300">
-            {result.daysDelayed} day{result.daysDelayed === 1 ? '' : 's'} past due date · {result.slabLabel}
+          <p className="mt-2 text-[13px] leading-[1.5] text-slate-300 tabular-nums">
+            {`${result.daysDelayed} day${result.daysDelayed === 1 ? '' : 's'} late · ${result.slabLabel}`}
           </p>
 
-          <dl className="mt-6 space-y-3 border-t border-slate-800 pt-5 text-sm">
+          {result.dailyBurnRate > 0 && (
+            <div className="mt-4 flex items-center gap-2 rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[12px] font-semibold text-amber-200 tabular-nums">
+              <Flame className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+              {`Adding ${formatInr(result.dailyBurnRate)} every extra day unfiled`}
+            </div>
+          )}
+
+          <dl className="mt-5 space-y-3 border-t border-slate-800 pt-5 text-[14px]">
+            {result.entityCount > 1 && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-slate-300">{`Per ${formType === 'dir3kyc' ? 'director' : 'company'}`}</dt>
+                <dd className="font-semibold tabular-nums">{formatInr(result.unitTotal)}</dd>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-4">
               <dt className="text-slate-300">Normal filing fee</dt>
               <dd className="font-semibold tabular-nums">{formatInr(result.normalFee)}</dd>
@@ -288,110 +382,105 @@ export const McaLateFeeCalculatorPage = () => {
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex w-full items-center justify-center rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-slate-500 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-4 py-2.5 text-[14px] font-semibold text-white transition-colors hover:border-slate-500 hover:bg-slate-800 enabled:active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1120]"
             >
-              {copied ? 'Copied client summary' : 'Copy summary for WhatsApp / email'}
+              {copied ? <CopyCheck className="h-4 w-4 text-emerald-400" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              {copied ? 'Copied client summary' : 'Copy WhatsApp / email note'}
             </button>
             <Link
               to="/signup"
-              className="inline-flex w-full items-center justify-center rounded-md bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-amber-400 px-4 py-2.5 text-[14px] font-semibold text-slate-950 transition-colors hover:bg-amber-300 enabled:active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1120]"
             >
-              Stop late fees — try DocketsHQ free
+              Stop late fees — try pilot free
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
-          <p className="mt-4 text-[11px] leading-relaxed text-slate-400">
-            Indicative estimate only. Verify final challan on MCA V3 before filing; excludes adjudication penalties, stamp duty, OPC/Small Company concessions, LLP rules, and condonation fees.
+
+          <p className="mt-4 text-[11px] leading-[1.55] text-slate-400">
+            Indicative estimate only. Verify final challan on MCA V3; excludes adjudication penalties, stamp duty, OPC/Small Company concessions, LLP rules, and condonation fees.
           </p>
         </aside>
       </div>
 
-      <section className="mt-16 grid gap-8 border-t border-slate-200 pt-10 lg:grid-cols-2" aria-labelledby="mca-reference-heading">
-        <div>
-          <h2 id="mca-reference-heading" className="text-xl font-bold text-slate-950 sm:text-2xl">
-            Normal MCA E-Form Fee Slabs
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Standard filing fee based on nominal (authorized) share capital under the Companies (Registration Offices and Fees) Rules, 2014.
-          </p>
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+      {/* Reference Tables with Active Slab Highlight */}
+      <section className="mt-10 grid gap-6 lg:grid-cols-2" aria-labelledby="mca-reference-heading">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-5 py-4">
+            <h2 id="mca-reference-heading" className="text-[16px] font-bold text-slate-950">
+              Normal MCA E-Form Fee Slabs
+            </h2>
+            <p className="mt-1 text-[13px] text-slate-600">
+              Standard filing fee per form based on authorized share capital.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Authorized Share Capital</th>
-                  <th className="px-4 py-3 text-right">Normal Fee</th>
+                  <th className="px-5 py-2.5">Authorized Share Capital</th>
+                  <th className="px-5 py-2.5 text-right">Normal Fee</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {CAPITAL_SLABS.map((slab) => (
-                  <tr key={slab.id}>
-                    <td className="px-4 py-2.5 text-slate-800">{slab.label}</td>
-                    <td className="px-4 py-2.5 text-right font-semibold text-slate-950 tabular-nums">{formatInr(slab.fee)}</td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-slate-200">
+                {CAPITAL_SLABS.map((slab) => {
+                  const isActive = formType !== 'dir3kyc' && slab.id === capitalSlabId;
+                  return (
+                    <tr key={slab.id} className={isActive ? 'bg-amber-50/80' : ''}>
+                      <td className="px-5 py-3 text-slate-900">
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          {isActive && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />}
+                          {slab.label}
+                          {isActive && <span className="rounded-sm border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">Selected</span>}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-semibold text-slate-950 tabular-nums">{formatInr(slab.fee)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
 
-        <div>
-          <h2 className="text-xl font-bold text-slate-950 sm:text-2xl">
-            Event-Based Additional Fee Multipliers
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Applies to non-annual forms (e.g., DIR-12, INC-22, MGT-14, PAS-3, ADT-1). Annual filings (AOC-4, MGT-7/7A) accrue a flat ₹100/day with no cap.
-          </p>
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-5 py-4">
+            <h2 className="text-[16px] font-bold text-slate-950">
+              Event-Based Additional Fee Multipliers
+            </h2>
+            <p className="mt-1 text-[13px] text-slate-600">
+              Non-annual forms scale 2×–12×; annual forms accrue flat ₹100/day uncapped.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Delay Period</th>
-                  <th className="px-4 py-3 text-right">Additional Fee</th>
+                  <th className="px-5 py-2.5">Delay Period</th>
+                  <th className="px-5 py-2.5 text-right">Additional Fee</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {EVENT_MULTIPLIERS.map((row) => (
-                  <tr key={row.label}>
-                    <td className="px-4 py-2.5 text-slate-800">{row.label}</td>
-                    <td className="px-4 py-2.5 text-right font-semibold text-slate-950 tabular-nums">{row.multiplier}× normal fee</td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-slate-200">
+                {EVENT_MULTIPLIERS.map((row) => {
+                  const isActive = formType === 'event' && result.activeMultiplier === row.multiplier;
+                  return (
+                    <tr key={row.label} className={isActive ? 'bg-amber-50/80' : ''}>
+                      <td className="px-5 py-3 text-slate-900">
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          {isActive && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />}
+                          {row.label}
+                          {isActive && <span className="rounded-sm border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">Active slab</span>}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-semibold text-slate-950 tabular-nums">{`${row.multiplier}× normal fee`}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       </section>
-
-      <section className="mt-12 rounded-xl border border-slate-200 bg-slate-50 p-6 sm:flex sm:items-center sm:justify-between sm:gap-6">
-        <div className="max-w-2xl">
-          <h2 className="text-lg font-bold text-slate-950">
-            Track every AOC-4, MGT-7, and DIR-3 KYC deadline automatically
-          </h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-            DocketsHQ gives Indian CS, CA, and legal firms compliance calendars, maker-checker QC gates, and Google Drive BYOS — free for 1 full year under the 26-firm pilot.
-          </p>
-        </div>
-        <div className="mt-4 flex shrink-0 flex-wrap gap-3 sm:mt-0">
-          <Link
-            to="/tools/compliance-calendar"
-            className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            FY 2026–27 Calendar
-          </Link>
-          <Link
-            to="/solutions/company-secretaries"
-            className="inline-flex items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            See CS workflow
-          </Link>
-          <Link
-            to="/signup"
-            className="inline-flex items-center justify-center rounded-md bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            Start free pilot
-          </Link>
-        </div>
-      </section>
-    </Section>
+    </ToolsShell>
   );
 };
 

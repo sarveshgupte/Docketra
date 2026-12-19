@@ -20,6 +20,7 @@ import {
   MarketingCharteredAccountantsPage,
   MarketingMcaCalculatorPage,
   MarketingComplianceCalendarToolPage,
+  MarketingClientTrackerCleanerPage,
   MarketingPrivacyPage,
   MarketingSecurityPage,
   MarketingAcceptableUsePage,
@@ -67,15 +68,16 @@ export const PublicRoutes = () => (
       <Route path="/solutions/company-secretaries" element={<MarketingCompanySecretariesPage />} />
       <Route path="/solutions/corporate-legal-teams" element={<MarketingCorporateLegalTeamsPage />} />
       <Route path="/solutions/chartered-accountants" element={<MarketingCharteredAccountantsPage />} />
+      <Route path="/tools" element={<Navigate to="/tools/client-tracker-cleaner" replace />} />
+      <Route path="/tools/client-tracker-cleaner" element={<MarketingClientTrackerCleanerPage />} />
+      <Route path="/tools/mca-late-fee-calculator" element={<MarketingMcaCalculatorPage />} />
+      <Route path="/tools/compliance-calendar" element={<MarketingComplianceCalendarToolPage />} />
     </Route>
 
     <Route element={<MarketingLayout />}>
       <Route element={<RouteSuspenseOutlet />}>
         <Route path="/features" element={<MarketingFeaturesPage />} />
         <Route path="/pricing" element={<MarketingPricingPage />} />
-        <Route path="/tools" element={<Navigate to="/tools/mca-late-fee-calculator" replace />} />
-        <Route path="/tools/mca-late-fee-calculator" element={<MarketingMcaCalculatorPage />} />
-        <Route path="/tools/compliance-calendar" element={<MarketingComplianceCalendarToolPage />} />
         <Route path="/terms" element={<MarketingTermsPage />} />
         <Route path="/privacy" element={<MarketingPrivacyPage />} />
         <Route path="/security" element={<MarketingSecurityPage />} />
