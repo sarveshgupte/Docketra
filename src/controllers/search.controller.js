@@ -15,6 +15,7 @@ const { resolveClientOwnershipFirmId } = require('../services/tenantIdentity.ser
 const { clientProfileStorageService } = require('../services/clientProfileStorage.service');
 const log = require('../utils/log');
 const { logSlowEndpoint } = require('../utils/slowLog');
+const { escapeRegExp } = require('../utils/regexp.utils');
 const SLOW_WORKLIST_QUERY_MS = 400;
 const ERROR_CODES = {
   GLOBAL_SEARCH_FAILED: 'GLOBAL_SEARCH_FAILED',
@@ -168,7 +169,7 @@ const globalSearch = async (req, res) => {
     const isAdmin = user.role === 'Admin';
     
     // Escape special regex characters to prevent ReDoS (Regular Expression Denial of Service)
-    const escapedSearchTerm = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedSearchTerm = escapeRegExp(searchTerm);
 
     const caseSearchConditions = [
       { caseId: { $regex: escapedSearchTerm, $options: 'i' } },
@@ -615,7 +616,7 @@ const employeeWorklist = async (req, res) => {
       });
     }
     if (search) {
-      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escapedSearch = escapeRegExp(search);
       const regex = new RegExp(escapedSearch, 'i');
       andFilters.push({
         $or: [

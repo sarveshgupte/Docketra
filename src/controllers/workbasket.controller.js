@@ -11,6 +11,7 @@ const {
 const { resolveFirmScopedTeams, normalizeMembership, buildWorkbasketVisibilityQuery, normalizeObjectIdStrings } = require('../services/userWorkbasketMembership.service');
 const { ensureDefaultRoutingForFirm } = require('../services/defaultRouting.service');
 const { normalizeRole } = require('../utils/role.utils');
+const { escapeRegExp } = require('../utils/regexp.utils');
 const log = require('../utils/log');
 
 const resolveCandidateFirmIds = (req) => {
@@ -249,7 +250,7 @@ const renameWorkbasket = async (req, res) => {
     const workbasket = await Team.findOne({ _id: workbasketId, firmId: firmFilter });
     if (!workbasket) return res.status(404).json({ success: false, message: 'Workbasket not found' });
 
-    const escapedPattern = name.split(' ').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    const escapedPattern = name.split(' ').map(escapeRegExp).join('\\s+');
     const duplicate = await Team.findOne({
       _id: { $ne: workbasket._id },
       firmId: firmFilter,

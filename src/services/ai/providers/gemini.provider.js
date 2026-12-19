@@ -1,14 +1,11 @@
 'use strict';
 
 const log = require('../../../utils/log');
+const { escapeRegExp } = require('../../../utils/regexp.utils');
 
 const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const REDACTED_API_KEY = '[REDACTED_API_KEY]';
 const REDACTED_PROMPT = '[REDACTED_PROMPT]';
-
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function redactExactValue(text, value, replacement) {
   if (!value || typeof value !== 'string') {

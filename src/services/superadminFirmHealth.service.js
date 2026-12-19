@@ -3,12 +3,13 @@ const Firm = require('../models/Firm.model');
 const User = require('../models/User.model');
 const TenantStorageHealth = require('../models/TenantStorageHealth.model');
 const onboardingAnalyticsService = require('./onboardingAnalytics.service');
+const { escapeRegExp } = require('../utils/regexp.utils');
 
 const MAX_LIMIT = 100;
 const MAX_SEARCH_LENGTH = 100;
 const ADMIN_ROLES = ['PRIMARY_ADMIN', 'ADMIN', 'Admin', 'primary_admin', 'admin'];
 
-const escapeRegex = (value) => String(value || '').trim().slice(0, MAX_SEARCH_LENGTH).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegex = (value) => escapeRegExp(String(value || '').trim().slice(0, MAX_SEARCH_LENGTH));
 const toSafeRegex = (value) => {
   const escaped = escapeRegex(value);
   return escaped ? { $regex: escaped, $options: 'i' } : null;

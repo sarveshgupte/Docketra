@@ -11,6 +11,7 @@ const { resolveCaseIdentifier } = require('../utils/caseIdentifier');
 const log = require('../utils/log');
 const { buildClientStatusQuery } = require('../utils/clientStatus');
 const { hasFirmRoleAtLeast } = require('../utils/role.utils');
+const { escapeRegExp } = require('../utils/regexp.utils');
 
 function normalizeConfidence(value) {
   const numeric = Number(value);
@@ -298,7 +299,7 @@ async function createDocketFromAttachment(req, res) {
   const workbasketMatch = suggestedTeam
     ? await Team.findOne({
       firmId: req.user?.firmId,
-      name: new RegExp(`^${suggestedTeam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      name: new RegExp(`^${escapeRegExp(suggestedTeam)}$`, 'i'),
       isActive: true,
     }).select('_id name').lean()
     : null;
@@ -378,7 +379,7 @@ async function ensureAiRoutingSuggestion(docket, req) {
   const matchedWorkbasket = suggestedTeam
     ? await Team.findOne({
       firmId: req.user?.firmId,
-      name: new RegExp(`^${suggestedTeam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      name: new RegExp(`^${escapeRegExp(suggestedTeam)}$`, 'i'),
       isActive: true,
     }).select('_id name').lean()
     : null;

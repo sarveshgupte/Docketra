@@ -17,6 +17,7 @@ const {
   isUserActiveForReporting,
   getDirectReportsForManager,
 } = require('../utils/hierarchy.utils');
+const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -86,14 +87,6 @@ function getIstWindow(now = new Date()) {
 
 function buildUserDisplayLabel(user) {
   return String(user?.name || user?.xID || user?.email || 'Team Member').trim();
-}
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function buildFirmIdCandidates(firmId) {

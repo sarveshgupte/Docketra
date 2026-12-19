@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Team = require('../models/Team.model');
 const User = require('../models/User.model');
+const { escapeRegExp } = require('../utils/regexp.utils');
 
 const WORKBASKET_NAME_MAX_LENGTH = 80;
 const RESERVED_QC_SUFFIX_REGEX = /\s*[-—–]\s*qc$/i;
@@ -21,8 +22,6 @@ const isDuplicateKeyError = (error) => (
 );
 
 const normalizeWorkbasketName = (rawName) => String(rawName || '').replace(/\s+/g, ' ').trim();
-
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const buildFirmQueryScope = ({ firmId, candidateFirmIds = [] }) => {
   const allFirmIds = [...new Set([String(firmId), ...(candidateFirmIds || []).map(String)].filter(Boolean))];
@@ -50,7 +49,7 @@ const validateWorkbasketName = (rawName) => {
 };
 
 const buildWhitespaceNormalizedPattern = (normalizedName) => (
-  normalizedName.split(' ').map(escapeRegex).join('\\s+')
+  normalizedName.split(' ').map(escapeRegExp).join('\\s+')
 );
 
 const findConflictingWorkbasket = async ({ firmFilter, normalizedName, session = null }) => {

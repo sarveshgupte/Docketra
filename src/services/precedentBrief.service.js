@@ -8,6 +8,7 @@ const Comment = require('../models/Comment.model');
 const DocketAudit = require('../models/DocketAudit.model');
 const PrecedentBrief = require('../models/PrecedentBrief.model');
 const geminiProvider = require('./ai/providers/gemini.provider');
+const { escapeRegExp } = require('../utils/regexp.utils');
 const log = require('../utils/log');
 
 const { PRECEDENT_BRIEF_CATEGORIES } = PrecedentBrief;
@@ -329,7 +330,7 @@ async function listPrecedentBriefs({ firmId, q = '', category = '', page = 1, li
 
   const trimmedQuery = String(q || '').trim();
   if (trimmedQuery) {
-    const escaped = trimmedQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegExp(trimmedQuery);
     const regex = new RegExp(escaped, 'i');
     filter.$or = [
       { title: regex },

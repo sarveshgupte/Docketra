@@ -1,13 +1,11 @@
 'use strict';
 
+const { escapeRegExp } = require('../../../utils/regexp.utils');
+
 const OPENAI_ENDPOINT = process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1/chat/completions';
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const REDACTED_API_KEY = '[REDACTED_API_KEY]';
 const REDACTED_PROMPT = '[REDACTED_PROMPT]';
-
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function safeStringify(value) {
   if (typeof value === 'string') {

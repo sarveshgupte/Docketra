@@ -25,6 +25,7 @@ const User = require('../models/User.model');
 const { ensureDefaultClientForFirm } = require('../services/defaultClient.service');
 const { parseBooleanQuery } = require('../utils/query.utils');
 const { escapeRegExp } = require('../utils/regexp.utils');
+const { escapeHtml } = require('../utils/html.utils');
 const { sanitizePayload, enforceAllowedFields, PayloadValidationError } = require('../utils/payloadValidation');
 const cfsDriveService = require('../services/cfsDrive.service');
 const { clientProfileStorageService } = require('../services/clientProfileStorage.service');
@@ -359,7 +360,7 @@ const getClients = async (req, res) => {
       }
     }
     if (normalizedSearch) {
-      const escapedSearch = normalizedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escapedSearch = escapeRegExp(normalizedSearch);
       const searchClause = {
         $or: [
         { clientId: { $regex: escapedSearch, $options: 'i' } },
@@ -712,12 +713,6 @@ const syncClientComplianceDeadlines = async (req, res) => {
   }
 };
 
-const escapeAlarmHtml = (value) => String(value ?? '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;');
-
 const buildComplianceAlarmBody = ({ formName, companyName, targetDirectors = [] }) => {
   const normForm = String(formName).toUpperCase();
   if (normForm.includes('DIR-3') || normForm.includes('KYC')) {
@@ -784,7 +779,7 @@ const sendClientComplianceAlarm = async (req, res) => {
     const finalMessage = customMessage
       ? String(customMessage).trim()
       : buildComplianceAlarmBody({ formName, companyName, targetDirectors });
-    const htmlMessage = `<div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;"><p style="margin: 0 0 12px;"><strong>${escapeAlarmHtml(defaultSubject)}</strong></p><p style="margin: 0;">${escapeAlarmHtml(finalMessage).replace(/\n/g, '<br/>')}</p></div>`;
+    const htmlMessage = `<div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;"><p style="margin: 0 0 12px;"><strong>${escapeHtml(defaultSubject)}</strong></p><p style="margin: 0;">${escapeHtml(finalMessage).replace(/\n/g, '<br/>')}</p></div>`;
 
     const results = {
       emailSent: false,

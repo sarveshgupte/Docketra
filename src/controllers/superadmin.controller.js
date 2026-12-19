@@ -22,6 +22,7 @@ const { safeLogForensicAudit, getRequestIp, getRequestUserAgent, PLATFORM_TENANT
 const { createFirmWithAdmin } = require('../modules/onboarding/onboarding.service');
 const { safeAuditLog } = require('../services/safeSideEffects.service');
 const { getSession } = require('../utils/getSession');
+const { escapeRegExp } = require('../utils/regexp.utils');
 const log = require('../utils/log');
 const onboardingAnalyticsService = require('../services/onboardingAnalytics.service');
 const { getSupportDiagnosticsSnapshot } = require('../services/superadminDiagnostics.service');
@@ -333,7 +334,7 @@ const getSupportDiagnostics = async (req, res) => {
 const REDACT_PATTERN = /(token|secret|password|otp|hash|credential|cookie|authorization|bearer|refresh|access)/i;
 const MAX_SEARCH_LENGTH = 100;
 
-const escapeRegex = (value) => String(value || '').trim().slice(0, MAX_SEARCH_LENGTH).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegex = (value) => escapeRegExp(String(value || '').trim().slice(0, MAX_SEARCH_LENGTH));
 const buildSafeContainsRegex = (value) => {
   const escaped = escapeRegex(value);
   return escaped ? { $regex: escaped, $options: 'i' } : null;

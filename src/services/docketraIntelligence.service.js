@@ -3,6 +3,7 @@ const Case = require('../models/Case.model');
 const DocketEffort = require('../models/DocketEffort.model');
 const Team = require('../models/Team.model');
 const User = require('../models/User.model');
+const { escapeRegExp } = require('../utils/regexp.utils');
 
 const ACTIVE_DOCKET_STATUSES = [
   'OPEN',
@@ -369,7 +370,7 @@ async function getWorkloadIntelligence({ firmId, workbasketId = null, candidateX
   let affinityMap = new Map();
 
   if (targetWorkType) {
-    const rx = new RegExp(targetWorkType.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rx = new RegExp(escapeRegExp(targetWorkType), 'i');
     const expertiseRows = await Case.aggregate([
       {
         $match: {

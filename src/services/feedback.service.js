@@ -1,6 +1,7 @@
 const { randomBytes } = require('crypto');
 const Feedback = require('../models/Feedback.model');
 const emailService = require('./email.service');
+const { escapeRegExp } = require('../utils/regexp.utils');
 const log = require('../utils/log');
 
 const ALLOWED_TYPES = new Set(['BUG', 'FEEDBACK', 'ERROR', 'OTHER']);
@@ -102,7 +103,7 @@ const listFeedback = async ({
 
   if (search && String(search).trim()) {
     const term = String(search).trim();
-    const regex = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const regex = new RegExp(escapeRegExp(term), 'i');
     query.$or = [
       { feedbackId: regex },
       { userName: regex },

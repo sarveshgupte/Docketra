@@ -29,6 +29,7 @@ const slaService = require('../services/sla.service');
 const wrapWriteHandler = require('../middleware/wrapWriteHandler');
 const { getMimeType, sanitizeFilename } = require('../utils/fileUtils');
 const { cleanupTempFile } = require('../utils/tempFile');
+const { escapeHtml } = require('../utils/html.utils');
 const { resolveCaseIdentifier } = require('../utils/caseIdentifier');
 const { buildErrorResult, mapErrorToResult } = require('../utils/error.util');
 const { getValidationDetails } = require('../utils/validation.util');
@@ -140,12 +141,7 @@ const sanitizeForLog = (text, maxLength = 100) => {
     .trim();
 };
 
-const sanitizeOutput = (value) => String(value ?? '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;')
-  .replace(/'/g, '&#39;');
+const sanitizeOutput = escapeHtml;
 
 const enforceDocketLifecycleDefault = (docket) => {
   if (!docket || typeof docket !== 'object') return docket;

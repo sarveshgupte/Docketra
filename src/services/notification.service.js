@@ -5,6 +5,7 @@ const { enqueueEmailJob } = require('../queues/email.queue');
 const { NotificationTypes } = require('../constants/notificationTypes');
 const { emitUserNotification } = require('./notificationSocket.service');
 const { resolveDeliveryChannels } = require('./notificationPreference.service');
+const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
 
 // Helper: safely cast a value to mongoose ObjectId, returning null if invalid
@@ -161,15 +162,6 @@ async function createNotification(payload) {
 function toTextValue(value) {
   if (typeof value !== 'string') return '';
   return value.trim();
-}
-
-function escapeHtml(value) {
-  return String(value || '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 }
 
 function buildNotificationEmail({ title, message, docketId, type, createdAt }) {

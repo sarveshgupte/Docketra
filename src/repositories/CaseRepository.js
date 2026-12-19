@@ -6,8 +6,8 @@ const { looksEncrypted } = require('../security/encryption.utils');
 const { normalizeLifecycle } = require('../domain/docketLifecycle');
 const log = require('../utils/log');
 const { getCanonicalDocketState } = require('../utils/docketStateMapper');
+const { escapeRegExp } = require('../utils/regexp.utils');
 
-const escapeRegExp = (value = '') => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const getIdentifierCandidates = (value = '') => {
   const normalized = String(value || '').trim().replace(/[_\s]+/g, '-');
   if (!normalized) return [];

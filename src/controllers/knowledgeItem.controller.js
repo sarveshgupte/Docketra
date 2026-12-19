@@ -214,7 +214,7 @@ const listKnowledgeItems = async (req, res) => {
     if (req.query.q) {
       const q = String(req.query.q).trim();
       if (q) {
-        const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedQ = escapeRegExp(q);
         filter.$or = [
           { title: { $regex: escapedQ, $options: 'i' } },
           { summary: { $regex: escapedQ, $options: 'i' } },
