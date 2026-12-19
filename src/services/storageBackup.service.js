@@ -11,6 +11,7 @@ const BackupJob = require('../models/BackupJob.model');
 const AuditLog = require('../models/AuditLog.model');
 const emailService = require('./email.service');
 const { StorageProviderFactory } = require('./storage/StorageProviderFactory');
+const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
 
 const LINK_TTL_SECONDS = 30 * 60;
@@ -380,7 +381,7 @@ class StorageBackupService {
       to: resolvedRecipients.join(','),
       subject,
       text,
-      html: `<p>${text}</p>`,
+      html: `<p>${escapeHtml(text)}</p>`,
     };
 
     if (attachmentPath && fs.existsSync(attachmentPath)) {

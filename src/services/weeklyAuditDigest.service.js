@@ -6,6 +6,7 @@ const SettingsAuditLog = require('../models/SettingsAuditLog.model');
 const Firm = require('../models/Firm.model');
 const User = require('../models/User.model');
 const emailService = require('./email.service');
+const { escapeHtml } = require('../utils/html.utils');
 const log = require('../utils/log');
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -231,10 +232,10 @@ async function sendWeeklyAuditDigestEmail(firmId, { startDate, endDate, force = 
     <div style="font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; line-height: 1.6; color: #1e293b;">
       <div style="border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 20px;">
         <h2 style="color: #0f172a; margin: 0;">Weekly Practice Audit Summary</h2>
-        <p style="color: #64748b; margin: 4px 0 0 0; font-size: 14px;">${firmName} • Period: ${startFormatted} to ${endFormatted}</p>
+        <p style="color: #64748b; margin: 4px 0 0 0; font-size: 14px;">${escapeHtml(firmName)} • Period: ${escapeHtml(startFormatted)} to ${escapeHtml(endFormatted)}</p>
       </div>
 
-      <p>Dear ${partnerName},</p>
+      <p>Dear ${escapeHtml(partnerName)},</p>
 
       <p>
         In accordance with sovereign compliance and firm peer-review standards, here is your practice's weekly audit digest.
@@ -245,7 +246,7 @@ async function sendWeeklyAuditDigestEmail(firmId, { startDate, endDate, force = 
         <h3 style="margin-top: 0; font-size: 15px; color: #334155;">Summary of Activity:</h3>
         <ul style="margin-bottom: 0; padding-left: 20px; color: #475569;">
           <li><strong>Total Audit Events:</strong> ${items.length}</li>
-          <li><strong>Report File:</strong> ${fileName} (Attached)</li>
+          <li><strong>Report File:</strong> ${escapeHtml(fileName)} (Attached)</li>
           <li><strong>Sovereign Isolation:</strong> Active (Strict BYOS boundary preserved)</li>
         </ul>
       </div>
